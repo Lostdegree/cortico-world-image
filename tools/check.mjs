@@ -1303,6 +1303,7 @@ try {
     await comfy.comfyDraw({ baseUrl: 'http://comfy.test', ckpt: 'ck.safetensors', prompt: '鲸鱼', workflow: wfBoth, timeoutMs: 8000 });
     const drawBoth = JSON.parse(comfyCalls.filter((c) => c.path === '/prompt').at(-1).body).prompt;
     check(drawBoth['4'].inputs.switch === false, '出图时 {{hasImage}} 是 false（走 on_false 那条空 latent）', String(drawBoth['4'].inputs.switch));
+    check(drawBoth['5'].inputs.denoise === 1, '出图 + {{denoise}}：默认 1，不再是 0.6', String(drawBoth['5'].inputs.denoise));
 
     comfyCalls.length = 0;
     await comfy.comfyEdit({ baseUrl: 'http://comfy.test', ckpt: 'ck.safetensors', prompt: '改成水彩', image: comfyPng, mime: 'image/png', workflow: wfBoth, timeoutMs: 8000 });
@@ -1559,6 +1560,11 @@ try {
   );
   check(advBox ? findAll(advBox, (el) => el.tagName === 'SELECT').length === 3 : false, '高级面板里有采样器 / 调度器 / 编码器类型三个下拉');
   check(advBox ? findAll(advBox, (el) => el.tagName === 'TEXTAREA').length === 1 : false, '高级面板里有负面提示词输入区');
+  check(
+    advBox ? findAll(advBox, (el) => String(el.className).split(/\s+/).includes('iw-sub')).some((el) => el.textContent.includes('denoise 只影响')) : false,
+    '高级面板说明了 denoise 只影响改图、要接 {{denoise}}',
+    advBox ? findAll(advBox, (el) => String(el.className).split(/\s+/).includes('iw-sub')).map((el) => el.textContent).join(' | ') : '',
+  );
 
   findByText(advBox, '＋ LoRA')?.click();
   await tick(30);
@@ -1758,6 +1764,31 @@ try {
     wfText().split('\n').filter((it) => it.includes('看着能跑') || it.includes('不认识')).join(''),
   );
 
+  // 0.10.1：这一档设了 denoise、工作流里却没有 {{denoise}} → 校验时橙字点名（以前是静默失效）。
+  findByText(comfyRow2, '高级参数')?.click();
+  await tick(30);
+  const denAdvBox = findAll(chainRoot, (el) => String(el.className).split(/\s+/).includes('iw-chainadv'))
+    .filter((el) => walk(el).some((it) => String(it.textContent ?? '').includes('LoRA'))).at(-1);
+  const denAdvInput = denAdvBox ? findAll(denAdvBox, (el) => el.tagName === 'INPUT').find((el) => el.placeholder === '0.6') : null;
+  check(!!denAdvInput, '高级面板里能找到 denoise 数字框');
+  denAdvInput.value = '0.9';
+  fire(denAdvInput, 'input');
+  findByText(comfyRow2, '工作流')?.click();
+  await tick(30);
+  const wfBoxDen = findAll(chainRoot, (el) => String(el.className).split(/\s+/).includes('iw-chainadv'))
+    .filter((el) => walk(el).some((it) => String(it.textContent ?? '').includes('自定义工作流'))).at(-1);
+  const denArea = wfBoxDen ? findAll(wfBoxDen, (el) => el.tagName === 'TEXTAREA')[0] : null;
+  denArea.value = '{"1":{"class_type":"KSampler","inputs":{"denoise":0.6,"seed":"{{seed}}"}},"2":{"class_type":"SaveImage","inputs":{"images":["1",0]}}}';
+  fire(denArea, 'input');
+  findByText(wfBoxDen, '校验')?.click();
+  await tick(30);
+  const denText = () => (wfBoxDen ? walk(wfBoxDen).map((el) => String(el.textContent ?? '')).join('\n') : '');
+  check(
+    denText().includes('0.9') && denText().includes('0.6') && /denoise/.test(denText()),
+    '校验时点名「这一档的 denoise 没生效」，还报出写死的值',
+    denText().split('\n').filter((it) => it.includes('denoise')).join(''),
+  );
+
   wfArea.value = '{"nodes":[],"links":[]}';
   fire(wfArea, 'input');
   findByText(wfBox, '校验')?.click();
@@ -1851,10 +1882,13 @@ try {
     globalThis.fetch = async (url, init = {}) => {
       const u = new URL(String(url));
       const method = init.method ?? 'GET';
-      probeCalls.push({ path: u.pathname, method });
+      probeCalls.push({ path: u.pathname, method, body: typeof init.body === 'string' ? init.body : null });
       if (u.pathname.endsWith('/system_stats')) {
         if (opts.offline) throw new Error('fetch failed');
         return jsonResponse({ devices: [{ name: 'Fake GPU', vram_free: 1, vram_total: 2 }], system: {} });
+      }
+      if (u.pathname.endsWith('/upload/image') && method === 'POST') {
+        return jsonResponse({ name: 'uploaded.png', subfolder: '', type: 'input' });
       }
       if (u.pathname.endsWith('/prompt') && method === 'POST') return jsonResponse({ prompt_id: 'p-i', number: 1 });
       if (u.pathname.startsWith('/history/')) {
@@ -1932,6 +1966,53 @@ try {
     const failOut = await failDraw.handler({ prompt: '一只鲸鱼' });
     await new Promise((r) => setTimeout(r, 900));
     check(!failOut?.failed, '/free 失败不影响这次出图', String(failOut?.text).slice(0, 80));
+
+    // 0.10.1：档位 denoise 的走向与静默失效提醒。
+    // 工作流里写死 0.6（多数人从 ComfyUI 存出来的就是这样），档位却设了 0.9。
+    const wfLiteral = {
+      1: { class_type: 'KSampler', inputs: { seed: '{{seed}}', steps: '{{steps}}', cfg: '{{cfg}}', denoise: 0.6, model: ['2', 0] } },
+      2: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: '{{ckpt}}' } },
+      3: { class_type: 'SaveImage', inputs: { images: ['1', 0], filename_prefix: 'x' } },
+    };
+    const wfPlaceholder = {
+      1: { class_type: 'KSampler', inputs: { seed: '{{seed}}', steps: '{{steps}}', cfg: '{{cfg}}', denoise: '{{denoise}}', model: ['2', 0] } },
+      2: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: '{{ckpt}}' } },
+      3: { class_type: 'SaveImage', inputs: { images: ['1', 0], filename_prefix: 'x' } },
+    };
+    const entryWith = (workflow) => JSON.stringify([{
+      name: 'local', preset: 'comfyui', baseUrl: 'http://comfy.test', ckpt: 'ck.safetensors',
+      size: '512x512', denoise: 0.9, workflow,
+    }]);
+    const sentDenoise = () => JSON.parse(probeCalls.filter((c) => c.path === '/prompt').at(-1).body).prompt['1'].inputs.denoise;
+
+    stubProbeComfy();
+    const litWorld = comfyWorld({ models: entryWith(wfLiteral) });
+    const litOut = await litWorld.tools().find((t) => t.name === 'image_draw').handler({ prompt: '一只鲸鱼' });
+    check(!litOut?.failed, '工作流没接 {{denoise}} 照样能出图', String(litOut?.text).slice(0, 100));
+    check(sentDenoise() === 0.6, '出图时写死的工作流用自己那个 0.6，不瞎塞档位值', String(sentDenoise()));
+    check(String(litOut.text).includes('工作流写死的是 0.6'), '出图回执说清「这一档的 denoise 没在读」，不是静默', String(litOut.text).split('\n').slice(-1)[0]);
+
+    const refImg = join(work, 'denoise-ref.png');
+    writeFileSync(refImg, probePng);
+    stubProbeComfy();
+    const litEdit = await litWorld.tools().find((t) => t.name === 'image_edit').handler({ prompt: '改成水彩', image: refImg });
+    check(!litEdit?.failed, '工作流没接 {{denoise}} 的档也能改图', String(litEdit?.text).slice(0, 100));
+    check(sentDenoise() === 0.6, '改图时同样的写死值生效', String(sentDenoise()));
+    check(String(litEdit.text).includes('实际用的是工作流写死的 0.6'), '改图回执点名「档位设的 0.9 没生效」', String(litEdit.text).split('\n').slice(-1)[0]);
+
+    stubProbeComfy();
+    const phWorld = comfyWorld({ models: entryWith(wfPlaceholder) });
+    const phOut = await phWorld.tools().find((t) => t.name === 'image_draw').handler({ prompt: '一只鲸鱼' });
+    check(!phOut?.failed && sentDenoise() === 1, '接了 {{denoise}} 的工作流出图按 1 跑（档位值只给改图）', String(sentDenoise()));
+    check(!String(phOut.text).includes('没在读') && !String(phOut.text).includes('没生效'), '占位符接对了就不啰嗦', String(phOut.text).split('\n').slice(-1)[0]);
+
+    stubProbeComfy();
+    const phEdit = await phWorld.tools().find((t) => t.name === 'image_edit').handler({ prompt: '改成水彩', image: refImg });
+    check(!phEdit?.failed && sentDenoise() === 0.9, '改图时档位 denoise 通过 {{denoise}} 生效', String(sentDenoise()));
+
+    stubProbeComfy();
+    const onceEdit = await phWorld.tools().find((t) => t.name === 'image_edit').handler({ prompt: '改成水彩', image: refImg, denoise: 0.25 });
+    check(!onceEdit?.failed && sentDenoise() === 0.25, '单次 denoise 盖过档位值', String(sentDenoise()));
   } finally {
     globalThis.fetch = realFetch;
   }

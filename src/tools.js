@@ -42,6 +42,11 @@ export const TOOL_SPECS = [
           description:
             'Override the configured size: "1024x1536", a ratio like "16:9" or "4:3", or "square" / "portrait" / "landscape".',
         },
+        denoise: {
+          type: 'number',
+          description:
+            'Optional 0–1 sampler denoise for ComfyUI. Drawing defaults to 1 (pure sampling); custom workflows must use {{denoise}} for this to reach KSampler.',
+        },
         steps: { type: 'integer', description: 'Optional sampling steps for ComfyUI.' },
         cfg: { type: 'number', description: 'Optional guidance scale for ComfyUI.' },
         seed: { type: 'integer', description: 'Optional random seed for ComfyUI.' },

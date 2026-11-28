@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { ImageApiError, editImage, generateImage, normalizeCloudSize } from './api.js';
 import { ChainError, chainSnapshot, entryLabel, entryState, parseChainEntries, runChain } from './chain.js';
-import { comfyDraw, comfyEdit, comfyFree, listModels, normalizeWorkflow, validateOverrides, probe as probeComfy } from './comfyui.js';
+import { comfyDraw, comfyEdit, comfyFree, listModels, literalDenoise, normalizeWorkflow, validateOverrides, workflowUsesPlaceholder, probe as probeComfy } from './comfyui.js';
 import { dueTargets, idleMinutes, nextDelay } from './idle.js';
 import { DEFAULTS, ID, configGroup, text } from './config.js';
 import { Gallery } from './gallery.js';
@@ -375,7 +375,7 @@ export class ImageWorld {
         item,
         warning,
         attempts: res.attempts,
-        hint: this.#sizeHint(used, size),
+        hint: [this.#denoiseHint(used, 'draw'), this.#sizeHint(used, size)].filter(Boolean).join('\n'),
       });
     } catch (err) {
       return this.#failure('image_draw', err);
@@ -444,7 +444,7 @@ export class ImageWorld {
         size: dims,
         source: 'edit',
       });
-      const hints = [res.notice, this.#sizeHint(used, size)].filter(Boolean);
+      const hints = [res.notice, this.#denoiseHint(used, 'edit'), this.#sizeHint(used, size)].filter(Boolean);
       return this.#outcome({
         verb: locals.length > 1 ? `改好了（用了 ${locals.length} 张参考图）。` : '改好了。',
         bytes: res.bytes,
@@ -656,6 +656,26 @@ export class ImageWorld {
     const asked = asText(sizeArg) || asText(entry.size);
     if (!asked || normalizeCloudSize(asked)) return '';
     return `提示：云端这档不认 size「${asked}」，这次没带 size、按它的默认尺寸出图；要指定就写「1024x1536」或「16:9」。`;
+  }
+
+  /**
+   * 自定义工作流里没接 `{{denoise}}` 时，档位上的 denoise 是白设的——以前这属于静默失效，
+   * 用户改完没反应，会以为插件把值锁死在 0.6。这里只说清楚，不失败。
+   */
+  #denoiseHint(entry, mode) {
+    if (entry?.preset !== 'comfyui' || !entry.workflow) return '';
+    // 「高级：JSON」里 workflow 可能是一整串 JSON，先按提交时的口径归一。
+    const { workflow } = normalizeWorkflow(entry.workflow);
+    if (!workflow) return '';
+    if (workflowUsesPlaceholder(workflow, 'denoise')) return '';
+    if (entry.denoise === undefined || entry.denoise === null) return '';
+    const literal = literalDenoise(workflow);
+    if (mode === 'draw') {
+      const runs = literal === null ? '出图（无参考图）固定按 1 跑' : `出图（无参考图）不读它，工作流写死的是 ${literal}，出图就按这个跑`;
+      return `提示：这一档设了 denoise = ${entry.denoise}，但${runs}。改图要调节就把工作流里的 denoise 换成 {{denoise}}。`;
+    }
+    if (literal !== null && Math.abs(literal - entry.denoise) < 1e-9) return '';
+    return `提示：这一档设了 denoise = ${entry.denoise}，但自定义工作流里没有 {{denoise}}，${literal === null ? '这个值没生效' : `实际用的是工作流写死的 ${literal}`}。把工作流里的 denoise 换成 {{denoise}} 才会生效。`;
   }
 
   /** 工具回执：文本给模型读，blob 交给 Core 进上下文。 */

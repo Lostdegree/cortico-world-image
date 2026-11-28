@@ -113,12 +113,16 @@ export function validateOverrides(args = {}, { strictSize = true } = {}) {
   return out;
 }
 
-function requireWorkflowOverrides(workflow, overrides = {}) {
-  // 只承认 SaveImage / PreviewImage 上游节点 inputs：元数据和孤立节点不会执行。
-  // 连通不证明输入真的控制预期功能（自定义节点或条件分支可能忽略它）。
+/**
+ * 连通到 SaveImage / PreviewImage 的占位符集合：这才是这次真的会被替换的东西。
+ * 只承认上游节点 inputs——元数据和孤立节点不会执行。
+ * @returns {Set<string>}
+ */
+export function reachablePlaceholders(workflow) {
+  const used = new Set();
+  if (!workflow || typeof workflow !== 'object') return used;
   const pending = Object.entries(workflow).filter(([, node]) => ['SaveImage', 'PreviewImage'].includes(node?.class_type)).map(([id]) => id);
   const visited = new Set();
-  const used = new Set();
   while (pending.length) {
     const id = pending.pop();
     if (visited.has(id) || !workflow[id]) continue;
@@ -133,6 +137,29 @@ function requireWorkflowOverrides(workflow, overrides = {}) {
     };
     follow(inputs);
   }
+  return used;
+}
+
+/**
+ * 工作流里有没有真的吃到某个占位符。面板和回执的软提醒用：
+ * 缺占位符不失败（用户可能就是想用工作流里写死的值），但要说出来。
+ */
+export function workflowUsesPlaceholder(workflow, name) {
+  return reachablePlaceholders(workflow).has(name);
+}
+
+/** KSampler 这类节点里写死的 denoise（提醒文案里报个准数）。 */
+export function literalDenoise(workflow) {
+  if (!workflow || typeof workflow !== 'object') return null;
+  for (const node of Object.values(workflow)) {
+    const value = node?.inputs?.denoise;
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
+function requireWorkflowOverrides(workflow, overrides = {}) {
+  const used = reachablePlaceholders(workflow);
   for (const key of Object.keys(overrides)) {
     const ok = key === 'size' ? used.has('size') || (used.has('width') && used.has('height')) : used.has(key);
     if (!ok) throw new ComfyError(`自定义工作流缺少 ${key} 对应占位符，不能应用本次参数${key === 'size' ? '（需 {{size}} 或同时有 {{width}} 和 {{height}}）' : `（需 {{${key}}}）`}`, { status: 400 });
@@ -991,7 +1018,8 @@ function workflowVars(opts, { width, height, images = [] }) {
     sampler: String(opts.sampler ?? 'euler'),
     scheduler: String(opts.scheduler ?? 'normal'),
     seed: Math.max(0, Math.floor(finite(Number(opts.seed), Math.random() * 2 ** 31))),
-    denoise: finite(Number(opts.denoise), 0.6),
+    // 有参考图才是「重绘幅度」，没参考图就是纯采样：默认 1（和内置 txt2img 一致）。
+    denoise: finite(Number(opts.denoise), list.length ? 0.6 : 1),
     image: first,
     filename: first,
     image1: list[0] ?? '',
