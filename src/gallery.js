@@ -148,18 +148,29 @@ export class Gallery {
     return removed;
   }
 
-  summary(limit = 60) {
+  /** 某一页的摘要；`limit` 是本页最多几张，`offset` 从第几张开始（0 = 最新）。 */
+  summary(limit = 60, offset = 0) {
     this.#load();
-    const n = Math.max(1, intOf(limit, 60));
+    const n = Math.min(200, Math.max(1, intOf(limit, 60)));
+    const start = Math.min(intOf(offset, 0), this.#items.length);
+    const items = this.#items.slice(start, start + n);
     return {
       dir: this.dir,
       indexFile: this.indexFile,
       keep: this.keep,
       count: this.#items.length,
       totalBytes: this.totalBytes,
-      shown: Math.min(n, this.#items.length),
-      items: this.#items.slice(0, n).map((item) => this.#hydrate(item)),
+      offset: start,
+      shown: items.length,
+      items: items.map((item) => this.#hydrate(item)),
     };
+  }
+
+  /** 某张图在列表里的下标（0 = 最新），找不到是 -1；作品页据此跳到所在页。 */
+  indexOf(ref) {
+    const item = this.get(ref);
+    if (!item) return -1;
+    return this.#items.findIndex((it) => it.id === item.id);
   }
 
   /** 对外（模型、浏览器）的形态：不暴露 Buffer，路径是绝对路径。 */

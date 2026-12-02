@@ -753,7 +753,7 @@ export class ImageWorld {
         { label: t.badgeKey, value: env.keySet ? t.keySet : t.keyUnset, tone: env.keySet ? 'on' : 'off' },
       ],
       panels: [
-        { id: 'gallery', title: t.panelGalleryTitle, description: t.panelGalleryDesc, getMethods: ['list'] },
+        { id: 'gallery', title: t.panelGalleryTitle, description: t.panelGalleryDesc, getMethods: ['list', 'locate'] },
         { id: 'status', title: t.panelStatusTitle, description: t.panelStatusDesc, getMethods: ['state', 'selftest'] },
       ],
       config: [configGroup(this.language)],
@@ -777,7 +777,8 @@ export class ImageWorld {
     const list = Array.isArray(args) ? args : [args];
     if (panel === 'gallery') {
       switch (method) {
-        case 'list': return this.#galleryFor().summary(list[0]);
+        case 'list': return this.#galleryFor().summary(list[0], list[1]);
+        case 'locate': return this.#galleryFor().indexOf(list[0]);
         case 'blob': return this.#fileResult(list[0]);
         case 'remove': return this.#remove(list[0]);
         case 'clear': return this.#clearAll();

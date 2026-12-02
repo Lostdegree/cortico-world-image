@@ -41,6 +41,10 @@ const ZH = {
   galleryTitle: '作品',
   galleryEn: 'Pictures',
   galleryDesc: '桌宠画过的图。点缩略图看大图；复制路径就能交给别的渠道转发。',
+  pageSize: '每页',
+  pagePrev: '上一页',
+  pageNext: '下一页',
+  pageInfo: '第 {p} / {n} 页',
   statusTitle: '状态',
   statusEn: 'Status',
   statusDesc: '图片接口、密钥与磁盘占用。改完即用，不必重启。',
@@ -187,6 +191,10 @@ const EN = {
   galleryTitle: 'Pictures',
   galleryEn: '',
   galleryDesc: 'Everything the pet has drawn. Click a thumbnail to enlarge; copy the path to hand it to another channel.',
+  pageSize: 'Per page',
+  pagePrev: 'Prev',
+  pageNext: 'Next',
+  pageInfo: 'Page {p} of {n}',
   statusTitle: 'Status',
   statusEn: '',
   statusDesc: 'Image endpoint, API key and disk usage. Changes apply immediately.',
@@ -654,6 +662,26 @@ function galleryPanel(ctx) {
   const note = ctx.ui.msgline('');
   body.appendChild(note);
 
+  // 翻页：页码从 0 起，每页张数可选；服务端只回当前这一页，图再多也不怕。
+  const PAGE_SIZES = [15, 30, 45];
+  let pageSize = PAGE_SIZES[0];
+  let page = 0;
+  let total = 0;
+
+  const pager = ctx.ui.rowbar();
+  body.appendChild(pager);
+  const sizeSel = ctx.ui.select({ cls: 'mono' });
+  for (const n of PAGE_SIZES) {
+    const opt = ctx.ui.h('option', null, String(n));
+    opt.value = String(n);
+    sizeSel.appendChild(opt);
+  }
+  sizeSel.value = String(pageSize);
+  const pageInfo = ctx.ui.h('span', 'iw-sub', '');
+  const prevBtn = ctx.ui.button(tx.pagePrev, { size: 'sm', onClick: () => { jump(-1); } });
+  const nextBtn = ctx.ui.button(tx.pageNext, { size: 'sm', onClick: () => { jump(1); } });
+  pager.append(ctx.ui.h('span', 'iw-sub', tx.pageSize), sizeSel, prevBtn, pageInfo, nextBtn);
+
   const grid = ctx.ui.h('div', 'iw-grid');
   body.appendChild(grid);
 
@@ -661,6 +689,26 @@ function galleryPanel(ctx) {
   let focusId = '';
   let lastCount = -1;
   let seq = 0;
+
+  const pageCount = () => Math.max(1, Math.ceil(total / pageSize));
+  const paintPager = () => {
+    pageInfo.textContent = tx.pageInfo.replace('{p}', String(page + 1)).replace('{n}', String(pageCount()));
+  };
+  const jump = (step) => {
+    const next = page + step;
+    if (next < 0 || next >= pageCount()) return;
+    page = next;
+    void reload(false);
+  };
+  sizeSel.addEventListener('change', () => {
+    const picked = Number(sizeSel.value);
+    const nextSize = PAGE_SIZES.includes(picked) ? picked : PAGE_SIZES[0];
+    if (nextSize === pageSize) return;
+    const first = page * pageSize;
+    pageSize = nextSize;
+    page = Math.floor(first / pageSize);
+    void reload(false);
+  });
 
   const setConn = (label, tone) => {
     connBox.textContent = '';
@@ -672,14 +720,17 @@ function galleryPanel(ctx) {
 
   const render = (data) => {
     const items = Array.isArray(data?.items) ? data.items : [];
-    lastCount = typeof data?.count === 'number' ? data.count : items.length;
+    total = typeof data?.count === 'number' ? data.count : items.length;
+    lastCount = total;
+    if (typeof data?.offset === 'number' && pageSize > 0) page = Math.floor(data.offset / pageSize);
+    paintPager();
     stats.replaceChildren(
-      ctx.ui.stat({ k: tx.count, v: String(lastCount) }),
+      ctx.ui.stat({ k: tx.count, v: String(total) }),
       ctx.ui.stat({ k: tx.bytes, v: ctx.ui.fmt.bytes(data?.totalBytes ?? 0) }),
       ctx.ui.stat({ k: tx.shown, v: String(items.length) }),
     );
     grid.replaceChildren();
-    if (!items.length) {
+    if (!total) {
       grid.appendChild(ctx.ui.h('div', 'iw-empty', tx.empty));
       return;
     }
@@ -751,8 +802,16 @@ function galleryPanel(ctx) {
     const mine = ++seq;
     const release = busy ? ctx.ui.busy(tx.busier, tx.refresh) : null;
     try {
-      const data = await ctx.invoke('list', [120]);
+      let data = await ctx.invoke('list', [pageSize, page * pageSize]);
       if (mine !== seq || ctx.signal.aborted) return;
+      // 删到本页空了（或总数变少）就往回退一页再取一次。
+      const count = typeof data?.count === 'number' ? data.count : 0;
+      const lastPage = Math.max(0, Math.ceil(count / pageSize) - 1);
+      if (page > lastPage) {
+        page = lastPage;
+        data = await ctx.invoke('list', [pageSize, page * pageSize]);
+        if (mine !== seq || ctx.signal.aborted) return;
+      }
       render(data);
       say('');
     } catch (err) {
@@ -762,6 +821,17 @@ function galleryPanel(ctx) {
     } finally {
       if (release) release.dispose();
     }
+  };
+
+  /** 别的入口（对话里的 image_show）点名要看的图：先问它在第几页，再翻过去。 */
+  const focusOn = async (id) => {
+    try {
+      const idx = await ctx.invoke('locate', [id]);
+      if (Number.isFinite(idx) && idx >= 0) page = Math.floor(idx / pageSize);
+    } catch {
+      /* 定位不了就按当前页刷新 */
+    }
+    void reload(false);
   };
 
   const drop = async (item) => {
@@ -783,6 +853,7 @@ function galleryPanel(ctx) {
     try {
       await ctx.invoke('clear', []);
       urls.forgetAll();
+      page = 0;
       await reload(false);
       ctx.ui.toast(tx.cleared, 'ok');
     } catch (err) {
@@ -837,18 +908,22 @@ function galleryPanel(ctx) {
           setConn(`${tx.connected} · ${frame.count ?? 0}`, 'on');
           break;
         case 'item':
+          page = 0;
           if (frame.item?.id) focusId = frame.item.id;
           void reload(false);
           break;
         case 'focus':
-          if (frame.id) focusId = frame.id;
-          void reload(false);
+          if (frame.id) {
+            focusId = frame.id;
+            void focusOn(frame.id);
+          }
           break;
         case 'removed':
           if (frame.id) urls.forget(frame.id);
           void reload(false);
           break;
         case 'cleared':
+          page = 0;
           urls.forgetAll();
           void reload(false);
           break;
@@ -870,6 +945,7 @@ function galleryPanel(ctx) {
       .catch(() => { /* 面板自己会显示错误，这里别刷屏 */ });
   }, 30000);
 
+  paintPager();
   void reload(true);
 }
 

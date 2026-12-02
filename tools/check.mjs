@@ -904,6 +904,44 @@ try {
   check(gallery.state.drawers.length === 1, '看大图打开了抽屉', String(gallery.state.drawers.length));
   check(String(gallery.state.drawers[0].title).length > 0, '抽屉有标题');
 
+  section('作品页翻页');
+  const pageLabel = () => {
+    const el = findAll(gallery.root, (x) => String(x.className).split(/\s+/).includes('iw-sub'))
+      .find((x) => /第 \d+ \/ \d+ 页/.test(x.textContent));
+    return el ? el.textContent : '';
+  };
+  const sizeSelect = findAll(gallery.root, (el) => el.tagName === 'SELECT')[0];
+  check(!!sizeSelect, '有每页张数选择器');
+  check((sizeSelect?.children ?? []).map((o) => o.value).join(',') === '15,30,45', '每页可选 15/30/45', String(sizeSelect?.children?.length));
+  const nextBtn = findByText(gallery.root, '下一页');
+  const prevBtn = findByText(gallery.root, '上一页');
+  check(!!nextBtn && !!prevBtn, '有上一页 / 下一页');
+  for (let i = 0; i < 15; i += 1) await world.invoke('gallery', 'selftest', []);
+  findByText(gallery.root, '刷新').click();
+  await tick(40);
+  check(grid.children.length === 15, '第一页 15 张', String(grid.children.length));
+  check(pageLabel() === '第 1 / 2 页', '页码写的是第 1 / 2 页', pageLabel());
+  nextBtn.click();
+  await tick(40);
+  check(grid.children.length === 1, '第二页只剩 1 张', String(grid.children.length));
+  check(pageLabel() === '第 2 / 2 页', '翻到最后一页', pageLabel());
+  nextBtn.click();
+  await tick(20);
+  check(pageLabel() === '第 2 / 2 页', '最后一页再点「下一页」不动', pageLabel());
+  prevBtn.click();
+  await tick(40);
+  check(grid.children.length === 15 && pageLabel() === '第 1 / 2 页', '「上一页」回到第一页', `${grid.children.length} 张 ${pageLabel()}`);
+  sizeSelect.value = '45';
+  fire(sizeSelect, 'change');
+  await tick(40);
+  check(grid.children.length === 16 && pageLabel() === '第 1 / 1 页', '改成每页 45 张后一页装下', `${grid.children.length} 张 ${pageLabel()}`);
+  const paged = await world.invoke('gallery', 'list', [15, 15]);
+  check(paged?.count === 16 && paged?.offset === 15 && paged?.items?.length === 1, '第二页只回这一页的条目', `${paged?.count}/${paged?.offset}/${paged?.items?.length}`);
+  const idx = await world.invoke('gallery', 'locate', [paged.items[0].id]);
+  check(idx === 15, 'locate 报得出这张排第几', String(idx));
+  const missingIdx = await world.invoke('gallery', 'locate', ['deadbeef']);
+  check(missingIdx === -1, 'locate 找不到时回 -1', String(missingIdx));
+
   section('状态页挂载');
   const status = makeEnv(world, 'status');
   bundle.panels.status.mount(status.ctx);
