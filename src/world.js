@@ -62,6 +62,13 @@ export class ImageWorld {
   /** 本地 ComfyUI 的「最后一次用」时间：地址 → 毫秒时间戳，空闲卸载靠它算。 */
   #comfyUse = new Map();
   #idleTimer = null;
+  /** 参考图库（`refsDir` 下那一套），与作品库分开建索引。 */
+  #refs = null;
+  /** 磁盘同步的节流时间戳：面板连点刷新时别反复扫目录。 */
+  #lastSync = 0;
+  #lastRefsSync = 0;
+  /** 「新参考图交给桌宠起名」的推送节流：攒一小会儿再叫，30 秒内只叫一次。 */
+  #refWake = null;
 
   constructor(opts = {}) {
     this.id = ID;
@@ -223,12 +230,49 @@ export class ImageWorld {
     return this.#keyLookup().value;
   }
 
+  /** 参考图库根目录：配置了就用配置的（相对路径按 bot 目录解析），否则 <dataDir>/refs。 */
+  refsDir() {
+    const raw = String(this.#raw('refsDir') ?? '').trim();
+    if (!raw) return join(this.dataDir, 'refs');
+    return isAbsolute(raw) ? raw : resolve(this.botDir, raw);
+  }
+
   #galleryFor() {
     const dir = this.dir();
     const keep = this.#num('keep', 0, 5000);
-    if (!this.#gallery || this.#gallery.dir !== dir) this.#gallery = new Gallery({ dir, keep });
-    else this.#gallery.keep = keep;
+    const scan = this.#bool('galleryScan');
+    if (!this.#gallery || this.#gallery.dir !== dir) this.#gallery = new Gallery({ dir, keep, scan });
+    else {
+      this.#gallery.keep = keep;
+      this.#gallery.scan = scan;
+    }
+    // 磁盘同步有代价：最多每两秒看一眼目录，面板连点刷新不会反复扫。
+    const now = Date.now();
+    if (scan && now - this.#lastSync >= 2_000) {
+      this.#lastSync = now;
+      try {
+        this.#gallery.sync();
+      } catch {
+        // 同步失败不该影响出图：目录读不了，用已经索引到的那份。
+      }
+    }
     return this.#gallery;
+  }
+
+  /** 参考图库：永远与目录对齐（小目录，代价可忽略），不自动清理、不写保留张数。 */
+  #refsFor() {
+    const dir = this.refsDir();
+    if (!this.#refs || this.#refs.dir !== dir) this.#refs = new Gallery({ dir, keep: 0, autoKeep: false, scan: true, depth: 1 });
+    const now = Date.now();
+    if (now - this.#lastRefsSync >= 2_000) {
+      this.#lastRefsSync = now;
+      try {
+        this.#refs.sync();
+      } catch {
+        // 同上：同步失败就用旧索引。
+      }
+    }
+    return this.#refs;
   }
 
   #envState() {
@@ -287,6 +331,7 @@ export class ImageWorld {
     const env = this.#envState();
     return {
       'image.dir': this.dir(),
+      'image.refs': this.refsDir(),
       'image.ready': env.detail,
     };
   }
@@ -313,6 +358,7 @@ export class ImageWorld {
       case 'image_draw': return await this.#draw(args);
       case 'image_edit': return await this.#edit(args);
       case 'image_gallery': return await this.#list(args);
+      case 'image_ref': return await this.#refsOp(args);
       case 'image_show': return await this.#show(args);
       default: throw new Error(`未知工具：${name}`);
     }
@@ -408,7 +454,7 @@ export class ImageWorld {
     }
     if (missing.length) {
       return {
-        text: `[image_edit 没执行] 找不到${missing.length > 1 ? `这 ${missing.length} 张` : '那张'}图：${missing.join('、')}。给绝对路径，或 image_gallery 里的编号。`,
+        text: `[image_edit 没执行] 找不到${missing.length > 1 ? `这 ${missing.length} 张` : '那张'}图：${missing.join('、')}。可以给：参考图库里的名字、image_gallery 里的编号，或绝对/相对路径（相对路径按图片目录、参考图库目录、bot 目录依次找）。`,
         failed: true,
       };
     }
@@ -583,16 +629,81 @@ export class ImageWorld {
     return workflow;
   }
 
+  /**
+   * image_ref：参考图库的增删改查。
+   *
+   * add 用本地图片（绝对/相对路径都行）——桌宠自己收纳图用；
+   * rename 让桌宠把用户随手起的名字改成短名字。
+   */
+  async #refsOp(args) {
+    const action = asText(args.action);
+    const refs = this.#refsFor();
+    if (action === 'add') {
+      const path = asText(args.path);
+      if (!path) return { text: '[image_ref 没执行] add 要给 path：本地图片的绝对路径或相对路径。', failed: true };
+      const hit = this.#localOf(path);
+      if (!hit) return { text: `[image_ref 没执行] 找不到这张图：${path}`, failed: true };
+      try {
+        const item = refs.importFile(hit.path, {
+          name: asText(args.name),
+          folder: asText(args.folder),
+          origin: 'api',
+          addedBy: 'pet',
+          source: hit.from || '桌宠导入',
+        });
+        this.#pushRefAdded(item);
+        return { text: `已加进参考图库：${item.name || item.file}${item.folder ? `（文件夹「${item.folder}」）` : ''}\n  路径：${item.path}` };
+      } catch (err) {
+        return { text: `[image_ref 没执行] ${msg(err)}`, failed: true };
+      }
+    }
+    if (action === 'list') {
+      const raw = Number(args.limit);
+      const limit = Number.isFinite(raw) ? Math.max(1, Math.min(Math.round(raw), 60)) : 20;
+      const folder = asText(args.folder);
+      const items = refs.list(limit, folder || undefined);
+      const folders = refs.folders().filter((f) => f.name);
+      const head = folder ? `文件夹「${folder}」里的参考图` : '参考图库';
+      if (!items.length) return `${head}是空的。`;
+      const lines = items.map((it) => {
+        const from = it.source || it.origin || '';
+        return `- ${it.name || it.file} · ${it.folder ? `[${it.folder}] ` : ''}${from}\n  路径：${it.path}`;
+      });
+      const tail = folders.length ? `\n文件夹：${folders.map((f) => `${f.name}(${f.count})`).join('、')}。` : '';
+      return `${head} ${items.length} 张（名字可以给 image_edit 当参考图）：\n${lines.join('\n')}${tail}`;
+    }
+    if (action === 'rename') {
+      const ref = asText(args.ref);
+      const name = asText(args.name);
+      if (!ref || !name) return { text: '[image_ref 没执行] rename 要同时给 ref（改哪张）和 name（新名字）。', failed: true };
+      const item = refs.update(ref, { name });
+      if (!item) return { text: `[image_ref 没执行] 参考图库里没有：${ref}`, failed: true };
+      return { text: `改好了：${item.name || item.file}${item.folder ? `（文件夹「${item.folder}」）` : ''}` };
+    }
+    if (action === 'remove') {
+      const ref = asText(args.ref) || asText(args.name);
+      if (!ref) return { text: '[image_ref 没执行] remove 要给 ref。', failed: true };
+      const ok = refs.remove(ref);
+      return ok ? { text: `已从参考图库移除：${ref}` } : { text: `[image_ref 没执行] 参考图库里没有：${ref}`, failed: true };
+    }
+    return { text: `[image_ref 没执行] 不认识的 action：${action || '（空）'}（支持 add / list / rename / remove）。`, failed: true };
+  }
+
   async #list(args) {
     const raw = Number(args.limit);
     const limit = Number.isFinite(raw) ? Math.max(1, Math.min(Math.round(raw), 50)) : 12;
-    const items = this.#galleryFor().list(limit);
-    if (!items.length) return '作品列表是空的。可以用 image_draw 画第一张。';
+    const gallery = this.#galleryFor();
+    const folder = asText(args.folder);
+    const items = gallery.list(limit, folder || undefined);
+    const folders = gallery.folders().filter((f) => f.name);
+    const where = folder ? `文件夹「${folder}」里的` : '最近';
+    if (!items.length) return folder ? `文件夹「${folder}」里没有图。` : '作品列表是空的。可以用 image_draw 画第一张。';
     const lines = items.map((it) => {
       const label = it.note || (it.prompt.length > 40 ? `${it.prompt.slice(0, 40)}…` : it.prompt);
-      return `- ${it.id} · ${it.createdAt} · ${it.size || '?'} · ${label}\n  路径：${it.path}`;
+      return `- ${it.id} · ${it.createdAt} · ${it.size || '?'} · ${it.folder ? `[${it.folder}] ` : ''}${label}\n  路径：${it.path}`;
     });
-    return `最近 ${items.length} 张（编号可以给 image_show 或 image_edit）：\n${lines.join('\n')}`;
+    const tail = folders.length ? `\n文件夹：${folders.map((f) => `${f.name}(${f.count})`).join('、')}。传 folder 只看其中一个。` : '';
+    return `${where} ${items.length} 张（编号可以给 image_show 或 image_edit）：\n${lines.join('\n')}${tail}`;
   }
 
   async #show(args) {
@@ -714,22 +825,52 @@ export class ImageWorld {
     };
   }
 
-  /** 编号、文件名、绝对路径、相对 bot 目录的路径都认。 */
+  /**
+   * 作品编号、参考图名字、绝对路径、相对路径都认。
+   *
+   * 相对路径依次试：图片根目录 → 参考图库目录 → bot 目录 → 进程工作目录。
+   */
   #localOf(ref) {
     const raw = asText(ref).replace(/^["']|["']$/g, '');
     if (!raw) return null;
-    const known = this.#galleryFor().get(raw);
-    if (known && existsSync(known.path)) return { path: known.path, mime: known.mime, item: known };
-    const guess = isAbsolute(raw) ? raw : resolve(this.botDir, raw);
-    if (!existsSync(guess)) return null;
-    try {
-      if (!statSync(guess).isFile()) return null;
-    } catch {
-      return null;
+    const works = this.#galleryFor().get(raw);
+    if (works && existsSync(works.path) && this.#isFile(works.path)) {
+      return { path: works.path, mime: works.mime, item: works, from: '作品' };
     }
-    const mime = MIME_BY_EXT[extname(guess).toLowerCase()] ?? null;
+    const refItem = this.#refsFor().get(raw);
+    if (refItem && existsSync(refItem.path) && this.#isFile(refItem.path)) {
+      return { path: refItem.path, mime: refItem.mime, item: null, ref: refItem, from: '参考图库' };
+    }
+    if (isAbsolute(raw)) {
+      const hit = this.#fileOfPath(raw);
+      return hit ? { ...hit, from: '绝对路径' } : null;
+    }
+    const bases = [
+      [this.dir(), '图片目录'],
+      [this.refsDir(), '参考图库目录'],
+      [this.botDir, 'bot 目录'],
+      [process.cwd(), '工作目录'],
+    ];
+    for (const [base, from] of bases) {
+      const hit = this.#fileOfPath(resolve(base, raw));
+      if (hit) return { ...hit, from };
+    }
+    return null;
+  }
+
+  #isFile(path) {
+    try {
+      return statSync(path).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  #fileOfPath(path) {
+    if (!this.#isFile(path)) return null;
+    const mime = MIME_BY_EXT[extname(path).toLowerCase()] ?? null;
     if (!mime) return null;
-    return { path: guess, mime, item: null };
+    return { path, mime, item: null };
   }
 
   // -------------------------------------------------------------------------
@@ -741,6 +882,7 @@ export class ImageWorld {
     const t = this.#text();
     const env = this.#envState();
     const gallery = this.#galleryFor();
+    const refs = this.#refsFor();
     return {
       label: t.label,
       lamps: [{
@@ -750,10 +892,12 @@ export class ImageWorld {
       }],
       badges: [
         { label: t.badgeWorks, value: String(gallery.count), tone: gallery.count ? 'on' : 'off' },
+        { label: t.badgeRefs, value: String(refs.count), tone: refs.count ? 'on' : 'off' },
         { label: t.badgeKey, value: env.keySet ? t.keySet : t.keyUnset, tone: env.keySet ? 'on' : 'off' },
       ],
       panels: [
         { id: 'gallery', title: t.panelGalleryTitle, description: t.panelGalleryDesc, getMethods: ['list', 'locate'] },
+        { id: 'refs', title: t.panelRefsTitle, description: t.panelRefsDesc, getMethods: ['list'] },
         { id: 'status', title: t.panelStatusTitle, description: t.panelStatusDesc, getMethods: ['state', 'selftest'] },
       ],
       config: [configGroup(this.language)],
@@ -765,6 +909,7 @@ export class ImageWorld {
         role: 'envPrompt',
         vars: [
           { name: 'image.dir', description: t.varDir },
+          { name: 'image.refs', description: t.varRefs },
           { name: 'image.ready', description: t.varReady },
         ],
       }],
@@ -777,7 +922,7 @@ export class ImageWorld {
     const list = Array.isArray(args) ? args : [args];
     if (panel === 'gallery') {
       switch (method) {
-        case 'list': return this.#galleryFor().summary(list[0], list[1]);
+        case 'list': return this.#galleryFor().summary(list[0], list[1], list[2]);
         case 'locate': return this.#galleryFor().indexOf(list[0]);
         case 'blob': return this.#fileResult(list[0]);
         case 'remove': return this.#remove(list[0]);
@@ -785,6 +930,17 @@ export class ImageWorld {
         case 'openFolder': return this.#openFolder();
         case 'selftest': return this.#selfTest();
         default: throw new Error(`未知面板方法：gallery.${method}`);
+      }
+    }
+    if (panel === 'refs') {
+      switch (method) {
+        case 'list': return this.#refsFor().summary(list[0], 0, list[1]);
+        case 'blob': return this.#fileResult(list[0], this.#refsFor());
+        case 'add': return this.#refAdd(list[0], list[1]);
+        case 'rename': return this.#refRename(list[0], list[1]);
+        case 'remove': return this.#refRemove(list[0]);
+        case 'openFolder': return this.#openFolder(this.refsDir());
+        default: throw new Error(`未知面板方法：refs.${method}`);
       }
     }
     if (panel === 'status') {
@@ -809,9 +965,11 @@ export class ImageWorld {
       node: process.version,
       platform: process.platform,
       dir: this.dir(),
+      refsDir: this.refsDir(),
       indexFile: gallery.indexFile,
       keep: gallery.keep,
       count: gallery.count,
+      refsCount: this.#refsFor().count,
       totalBytes: gallery.totalBytes,
       busy: this.#busy > 0,
       lastError: this.#lastError,
@@ -924,8 +1082,8 @@ export class ImageWorld {
     return { ...this.#state(), keyName: name, keySet: Boolean(next), saved: true };
   }
 
-  #fileResult(ref) {
-    const item = this.#galleryFor().get(ref);
+  #fileResult(ref, gallery = this.#galleryFor()) {
+    const item = gallery.get(ref);
     if (!item) throw new Error('找不到这张图');
     let stat = null;
     try {
@@ -935,6 +1093,76 @@ export class ImageWorld {
     }
     const sha256 = createHash('sha256').update(readFileSync(item.path)).digest('hex');
     return { $file: { mime: item.mime, path: item.path, bytes: stat.size, sha256 } };
+  }
+
+  #refAdd(path, meta = {}) {
+    const raw = asText(path);
+    if (!raw) throw new Error('要给一张图的路径');
+    const hit = this.#localOf(raw);
+    if (!hit) throw new Error(`找不到这张图：${raw}`);
+    const item = this.#refsFor().importFile(hit.path, {
+      name: asText(meta?.name),
+      folder: asText(meta?.folder),
+      origin: 'api',
+      addedBy: 'user',
+      source: asText(meta?.source) || hit.from || '用户导入',
+    });
+    const renamed = this.#pushRefAdded(item);
+    return { ok: true, item, renamed, ...this.#refCounts() };
+  }
+
+  #refRename(ref, name) {
+    const item = this.#refsFor().update(asText(ref), { name: asText(name) });
+    if (!item) throw new Error(`参考图库里没有：${asText(ref)}`);
+    return { ok: true, item, ...this.#refCounts() };
+  }
+
+  #refRemove(ref) {
+    const ok = this.#refsFor().remove(asText(ref));
+    return { ok, ...this.#refCounts() };
+  }
+
+  #refCounts() {
+    const refs = this.#refsFor();
+    return { count: refs.count, totalBytes: refs.totalBytes };
+  }
+
+  /**
+   * 「新参考图交给桌宠起名」：给桌宠推一条短事件，让它自己 image_ref list/rename。
+   *
+   * 攒 1.2 秒合并连点，30 秒内最多叫醒一次；宿主不支持 pushEvent 时安静跳过
+   * （用户仍然可以在面板里自己改名）。
+   */
+  #pushRefAdded(item) {
+    if (!this.#bool('refsPetRename')) return false;
+    const host = this.#host;
+    if (!host || typeof host.pushEvent !== 'function') return false;
+    const wake = this.#refWake ?? (this.#refWake = { at: 0, ids: [], timer: null });
+    wake.ids.push({ id: item.id, name: item.name || item.file, path: item.path, folder: item.folder || '' });
+    if (wake.timer) return true;
+    const fire = () => {
+      wake.timer = null;
+      const batch = wake.ids.splice(0);
+      if (!batch.length) return;
+      wake.at = Date.now();
+      const names = batch.map((it) => it.name).join('、');
+      const text = `用户刚往参考图库加了 ${batch.length} 张图：${names}。给它们起个短名字（中文或英文都行，要能当文件名），` +
+        `起好后用 image_ref rename 写回去（先 image_ref list 看现有名字，别重复）；也可以顺手整理到文件夹里。`;
+      Promise.resolve()
+        .then(() => host.pushEvent({
+          type: 'image.refadded',
+          source: ID,
+          senderKey: `image.refadded:${Date.now().toString(36)}`,
+          ts: new Date().toISOString(),
+          text,
+          meta: { items: batch },
+        }, { trigger: 'flush' }))
+        .catch(() => null);
+    };
+    const wait = Math.max(1_200, 30_000 - (Date.now() - wake.at));
+    wake.timer = setTimeout(fire, wait);
+    if (typeof wake.timer?.unref === 'function') wake.timer.unref();
+    return true;
   }
 
   #remove(ref) {
@@ -970,8 +1198,7 @@ export class ImageWorld {
     return { ok: true, item, ...this.#counts() };
   }
 
-  #openFolder() {
-    const dir = this.dir();
+  #openFolder(dir = this.dir()) {
     try {
       mkdirSync(dir, { recursive: true });
     } catch {
@@ -1030,8 +1257,14 @@ export class ImageWorld {
     } catch (err) {
       this.#host?.log?.warn?.('图片工坊：数据目录建不出来', { err: msg(err) });
     }
+    try {
+      this.#refsFor().ensure();
+    } catch (err) {
+      this.#host?.log?.warn?.('图片工坊：参考图库目录建不出来', { err: msg(err) });
+    }
     this.#host?.log?.info?.('图片工坊已就绪', {
       dir: this.dir(),
+      refs: this.refsDir(),
       model: this.#str('model'),
       key: this.apiKey() ? '已配置' : '未配置',
     });
@@ -1039,6 +1272,8 @@ export class ImageWorld {
 
   async stop() {
     this.#streams.clear();
+    if (this.#refWake?.timer) clearTimeout(this.#refWake.timer);
+    this.#refWake = null;
     this.#host = null;
   }
 }

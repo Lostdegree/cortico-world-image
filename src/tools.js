@@ -66,7 +66,8 @@ export const TOOL_SPECS = [
   {
     name: 'image_edit',
     description: 'Redraw existing local picture(s) following a text instruction, through the same model chain as image_draw. '
-      + '`image` takes one absolute file path (or a picture id from image_gallery); `images` takes several for models that accept multiple references. '
+      + '`image` takes one reference: a picture id from image_gallery, a name from the reference library (see image_ref), an absolute file path, or a relative path (tried against the image dir, the reference library dir and the bot workspace). '
+      + '`images` takes several for models that accept multiple references. '
       + 'OpenAI-compatible entries use /images/edits (multipart upload, several pictures as image[]) or a base64 `image` field on /images/generations (e.g. Aliyun Bailian, one picture only); '
       + 'ComfyUI entries upload the picture(s) and run an img2img workflow — several pictures need a custom workflow with {{image1}} / {{image2}} placeholders.',
     tags: ['act'],
@@ -74,12 +75,12 @@ export const TOOL_SPECS = [
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'What to change or how to restyle it.' },
-        image: { type: 'string', description: 'Absolute path of the source picture, or a picture id from image_gallery.' },
+        image: { type: 'string', description: 'Source picture: gallery id, reference-library name, absolute path, or relative path (image dir / reference library dir / bot workspace).' },
         images: {
           type: 'array',
           items: { type: 'string' },
           description:
-            'Several source pictures, same notation as `image` (absolute path or gallery id), up to 4. '
+            'Several source pictures, same notation as `image` (gallery id, reference name, absolute or relative path), up to 4. '
             + 'Use it when the instruction refers to more than one picture ("把这两张拼起来", "照这个风格改那张"). '
             + 'If the chosen backend cannot take several references, the tool says so instead of quietly dropping them.',
         },
@@ -107,13 +108,14 @@ export const TOOL_SPECS = [
   },
   {
     name: 'image_gallery',
-    description: 'List pictures drawn so far, newest first, with their ids and absolute file paths. '
-      + 'Ids can be handed to image_show.',
+    description: 'List pictures drawn so far, newest first, with their ids, folders and absolute file paths. '
+      + 'Pass folder to see one folder only. Ids can be handed to image_show or image_edit.',
     tags: ['read'],
     parameters: {
       type: 'object',
       properties: {
         limit: { type: 'integer', description: 'How many to list, 1-50. Defaults to 12.' },
+        folder: { type: 'string', description: 'Optional folder name to list only that folder.' },
       },
       required: [],
     },
@@ -137,6 +139,32 @@ export const TOOL_SPECS = [
     summary: {
       zh: '把一张已有的图重新贴回对话，并在作品页高亮。',
       en: 'Put an existing picture back in front of the user.',
+    },
+  },
+  {
+    name: 'image_ref',
+    description: 'Manage the reference library: pictures available to image_edit by name. '
+      + 'action=add copies an existing local picture into the library (the user usually adds them from the console page — never fetch pictures from the internet); '
+      + 'action=list shows names, folders and paths; action=rename gives a picture a short name (also used to clean up the original file name when the user asked you to name new references); '
+      + 'action=remove takes it out of the library (the copied file is deleted; pictures that came from disk are only unlisted). '
+      + 'Folder names are plain labels and must match an existing folder on disk.',
+    tags: ['act'],
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['add', 'list', 'rename', 'remove'], description: 'What to do.' },
+        path: { type: 'string', description: 'For add: local picture path (absolute, or relative to the bot workspace).' },
+        name: { type: 'string', description: 'For add / rename: short library name, e.g. "雨中街道". Used as the handle in image_edit.' },
+        ref: { type: 'string', description: 'For rename / remove: library name, id or relative path of the reference.' },
+        folder: { type: 'string', description: 'Optional one-level folder inside the reference library, e.g. "角色".' },
+        source: { type: 'string', description: 'Optional where the picture came from, for the list (e.g. "用户上传").' },
+        limit: { type: 'integer', description: 'For list: how many, 1-60. Defaults to 20.' },
+      },
+      required: ['action'],
+    },
+    summary: {
+      zh: '管理参考图库：添加、列出、改名、删除改图用的参考图。',
+      en: 'Manage the reference library used by image_edit: add, list, rename, remove.',
     },
   },
 ];

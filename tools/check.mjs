@@ -391,7 +391,7 @@ try {
     check(Array.isArray(tool.tags) && tool.tags.length > 0, `${where} tags 非空`, JSON.stringify(tool.tags));
     check(typeof tool.description === 'string' && tool.description.length > 10, `${where} 有描述`);
   }
-  check(tools.length === 5, '工具数量是 5', String(tools.length));
+  check(tools.length === 6, '工具数量是 6', String(tools.length));
 
   section('提示词变量');
   const vars = world.envPromptVars();
@@ -941,6 +941,50 @@ try {
   check(idx === 15, 'locate 报得出这张排第几', String(idx));
   const missingIdx = await world.invoke('gallery', 'locate', ['deadbeef']);
   check(missingIdx === -1, 'locate 找不到时回 -1', String(missingIdx));
+
+  section('参考图库与相对路径（0.12.0）');
+  check(!!bundle.panels.refs && typeof bundle.panels.refs.mount === 'function', 'bundle 导出了参考图面板');
+  const refTool = tools.find((t) => t.name === 'image_ref');
+  check(!!refTool, '声明了 image_ref 工具');
+  writeFileSync(join(botDir, 'ref-src.png'), tinyPng);
+  writeFileSync(join(botDir, 'ref-second.png'), tinyPng);
+  const addedRef = await refTool.handler({ action: 'add', path: 'ref-src.png', name: '雨中街道', folder: '角色' });
+  check(!addedRef?.failed, 'image_ref add 成功', JSON.stringify(addedRef).slice(0, 140));
+  const refList = await refTool.handler({ action: 'list' });
+  const refListText = typeof refList === 'string' ? refList : String(refList?.text);
+  check(refListText.includes('雨中街道'), 'list 里看得到名字', refListText.slice(0, 140));
+  check(refListText.includes('角色'), 'list 里看得到文件夹');
+  const refFolderList = await world.invoke('refs', 'list', [10, '角色']);
+  check(refFolderList?.count === 1 && refFolderList?.items?.[0]?.folder === '角色', '按文件夹筛选参考图', `${refFolderList?.count}/${refFolderList?.items?.[0]?.folder}`);
+  const emptyFolder = await world.invoke('refs', 'list', [10, '没有这个']);
+  check(emptyFolder?.count === 0, '不存在的文件夹回空', String(emptyFolder?.count));
+  const renamedRef = await refTool.handler({ action: 'rename', ref: '雨中街道', name: '街道' });
+  check(String(renamedRef?.text).includes('街道'), 'rename 改得动名字', String(renamedRef?.text).slice(0, 80));
+  const renameMissing = await refTool.handler({ action: 'rename', ref: '没有这张', name: 'x' });
+  check(renameMissing?.failed === true, 'rename 找不到时失败');
+  const showRel = await tools.find((t) => t.name === 'image_show').handler({ id: 'ref-second.png' });
+  check(!!showRel && !showRel.failed, 'image_show 认相对路径（按 bot 目录找）', JSON.stringify(showRel).slice(0, 140));
+
+  const refsEnv = makeEnv(world, 'refs');
+  bundle.panels.refs.mount(refsEnv.ctx);
+  await tick(20);
+  const refGrid = findClass(refsEnv.root, 'iw-grid');
+  check(!!refGrid && refGrid.children.length === 1, '参考图网格有一张卡片', String(refGrid?.children?.length));
+  const chipsBox = findClass(refsEnv.root, 'iw-chips');
+  check(!!chipsBox && chipsBox.children.length >= 2, '有文件夹筛选条', String(chipsBox?.children?.length));
+  check(!!findByText(refsEnv.root, '＋ 添加参考图'), '有添加区');
+  const refInputs = findInputs(refsEnv.root);
+  check(refInputs.length === 4, '添加区有四个输入框', String(refInputs.length));
+  refInputs[0].value = 'ref-second.png';
+  refInputs[1].value = '第二张';
+  findByText(refsEnv.root, '添加').click();
+  await tick(30);
+  const afterAdd = await world.invoke('refs', 'list', [120, null]);
+  check(refGrid.children.length === 2, '从面板添加成功', `${refGrid?.children?.length} | 库内 ${afterAdd?.count}/${afterAdd?.total} [${(afterAdd?.items || []).map((i) => `${i.name}@${i.folder}`).join(',')}] | ${refsEnv.state.toasts.map((t) => t.text).join(' / ')}`);
+  check(afterAdd?.count === 2, '面板添加后库里有两张', String(afterAdd?.count));
+  check(refsEnv.state.toasts.some((t) => t.text.includes('第二张')), '添加后给了提示');
+  const removedRef = await refTool.handler({ action: 'remove', ref: '第二张' });
+  check(String(removedRef?.text).includes('移除'), 'remove 移得出参考图', String(removedRef?.text).slice(0, 80));
 
   section('状态页挂载');
   const status = makeEnv(world, 'status');

@@ -35,6 +35,13 @@ const STYLE = `
 .iw-lorarow input { min-width: 0; width: 100%; box-sizing: border-box; }
 .iw-chainadvgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; align-items: end; }
 .iw-chainadvgrid .iw-chainadvwide { grid-column: 1 / -1; }
+.iw-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.iw-chip { border: 1px solid rgba(128,128,128,.4); background: transparent; color: inherit; border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer; }
+.iw-chip.on { border-color: #4aa8ff; background: rgba(74,168,255,.16); }
+.iw-chip .n { opacity: .6; margin-left: 4px; }
+.iw-folder { display: inline-block; border: 1px solid rgba(128,128,128,.4); border-radius: 4px; padding: 0 4px; font-size: 10px; opacity: .8; margin-left: 4px; }
+.iw-addr { display: grid; grid-template-columns: 1fr 1fr 120px 120px auto auto; gap: 6px; align-items: center; }
+.iw-addr input { min-width: 0; width: 100%; box-sizing: border-box; }
 `;
 
 const ZH = {
@@ -45,6 +52,36 @@ const ZH = {
   pagePrev: '上一页',
   pageNext: '下一页',
   pageInfo: '第 {p} / {n} 页',
+  folderAll: '全部',
+  folderRoot: '根目录',
+  folderTip: '文件夹跟着磁盘目录走：在资源管理器里建子文件夹，这里就能筛。',
+  folderEmpty: '这个文件夹里还没有图。',
+  refsTitle: '参考图',
+  refsEn: 'References',
+  refsDesc: '改图用的参考图。放进来就能按名字给桌宠用（image_edit 的 image 填名字）；也可以在磁盘上直接建子文件夹分类。',
+  refsEmpty: '参考图库还是空的。点「添加参考图」把本地图片拷进来。',
+  refsAdd: '＋ 添加参考图',
+  refsPick: '浏览…',
+  refsPickBad: '这个控制台没有打开文件选择器的能力，手动粘贴路径也行。',
+  refsPathPh: '本地图片路径，如 D:\\pics\\xx.png',
+  refsNamePh: '名字（留空就用文件名）',
+  refsFolderPh: '文件夹（可留空）',
+  refsSourcePh: '来源（可留空，如 用户上传）',
+  refsDoAdd: '添加',
+  refsAdded: '已加入参考图库',
+  refsRename: '改名',
+  refsRenameAsk: '给这张参考图起个名字',
+  refsRenamed: '改名完成',
+  refsRemove: '移出',
+  refsRemoveAsk: '从参考图库移出？',
+  refsRemoveBody: '放进库里的副本会被删掉；从磁盘扫进来的图只移出索引，不动原件。',
+  refsRemoved: '已移出',
+  refsCount: '参考图',
+  refsPet: '已叫桌宠起名',
+  refsFrom: '来自',
+  refsSave: '保存',
+  refsNeedPath: '先填图片路径',
+  refsNeedName: '名字不能为空',
   statusTitle: '状态',
   statusEn: 'Status',
   statusDesc: '图片接口、密钥与磁盘占用。改完即用，不必重启。',
@@ -195,6 +232,36 @@ const EN = {
   pagePrev: 'Prev',
   pageNext: 'Next',
   pageInfo: 'Page {p} of {n}',
+  folderAll: 'All',
+  folderRoot: 'Root',
+  folderTip: 'Folders mirror the disk: make subfolders in Explorer and they show up here as filters.',
+  folderEmpty: 'This folder has no pictures yet.',
+  refsTitle: 'References',
+  refsEn: 'References',
+  refsDesc: 'Reference pictures for image_edit: drop one in and hand its name to the pet (image_edit image field), or organise them in subfolders on disk.',
+  refsEmpty: 'The reference library is empty. Use "Add reference" to copy a local picture in.',
+  refsAdd: '+ Add reference',
+  refsPick: 'Browse…',
+  refsPickBad: 'This console cannot open a file picker; paste the path instead.',
+  refsPathPh: 'Local picture path, e.g. D:\\pics\\xx.png',
+  refsNamePh: 'Name (blank = file name)',
+  refsFolderPh: 'Folder (optional)',
+  refsSourcePh: 'Source (optional, e.g. user upload)',
+  refsDoAdd: 'Add',
+  refsAdded: 'Added to the reference library',
+  refsRename: 'Rename',
+  refsRenameAsk: 'Name this reference',
+  refsRenamed: 'Renamed',
+  refsRemove: 'Remove',
+  refsRemoveAsk: 'Remove from the reference library?',
+  refsRemoveBody: 'Copies made by the library are deleted; pictures scanned from disk are only unlisted.',
+  refsRemoved: 'Removed',
+  refsCount: 'Refs',
+  refsPet: 'Pet asked to name it',
+  refsFrom: 'From',
+  refsSave: 'Save',
+  refsNeedPath: 'Enter a picture path first',
+  refsNeedName: 'Name cannot be empty',
   statusTitle: 'Status',
   statusEn: '',
   statusDesc: 'Image endpoint, API key and disk usage. Changes apply immediately.',
@@ -682,6 +749,33 @@ function galleryPanel(ctx) {
   const nextBtn = ctx.ui.button(tx.pageNext, { size: 'sm', onClick: () => { jump(1); } });
   pager.append(ctx.ui.h('span', 'iw-sub', tx.pageSize), sizeSel, prevBtn, pageInfo, nextBtn);
 
+  // 文件夹筛选：磁盘上的子文件夹会原样出现在这里（和参考图库同一套规则）。
+  let folder;
+  const chips = ctx.ui.h('div', 'iw-chips');
+  body.appendChild(chips);
+  const paintChips = (folders) => {
+    chips.replaceChildren();
+    const list = [
+      { value: undefined, label: tx.folderAll, count: totalAll },
+      { value: '', label: tx.folderRoot, count: 0 },
+      ...(Array.isArray(folders) ? folders.map((f) => ({ value: f.name, label: f.name, count: f.count })) : []),
+    ];
+    for (const f of list) {
+      const btn = ctx.ui.h('button', `iw-chip${folder === f.value ? ' on' : ''}`);
+      btn.type = 'button';
+      btn.textContent = f.label;
+      if (f.count && f.value !== undefined) btn.appendChild(ctx.ui.h('span', 'n', String(f.count)));
+      btn.addEventListener('click', () => {
+        if (folder === f.value) return;
+        folder = f.value;
+        page = 0;
+        void reload(false);
+      });
+      chips.appendChild(btn);
+    }
+  };
+  let totalAll = 0;
+
   const grid = ctx.ui.h('div', 'iw-grid');
   body.appendChild(grid);
 
@@ -721,17 +815,19 @@ function galleryPanel(ctx) {
   const render = (data) => {
     const items = Array.isArray(data?.items) ? data.items : [];
     total = typeof data?.count === 'number' ? data.count : items.length;
-    lastCount = total;
+    totalAll = typeof data?.total === 'number' ? data.total : total;
+    lastCount = totalAll;
     if (typeof data?.offset === 'number' && pageSize > 0) page = Math.floor(data.offset / pageSize);
     paintPager();
+    paintChips(data?.folders);
     stats.replaceChildren(
-      ctx.ui.stat({ k: tx.count, v: String(total) }),
+      ctx.ui.stat({ k: tx.count, v: String(totalAll) }),
       ctx.ui.stat({ k: tx.bytes, v: ctx.ui.fmt.bytes(data?.totalBytes ?? 0) }),
       ctx.ui.stat({ k: tx.shown, v: String(items.length) }),
     );
     grid.replaceChildren();
     if (!total) {
-      grid.appendChild(ctx.ui.h('div', 'iw-empty', tx.empty));
+      grid.appendChild(ctx.ui.h('div', 'iw-empty', folder ? tx.folderEmpty : tx.empty));
       return;
     }
     for (const item of items) grid.appendChild(card(item));
@@ -802,14 +898,14 @@ function galleryPanel(ctx) {
     const mine = ++seq;
     const release = busy ? ctx.ui.busy(tx.busier, tx.refresh) : null;
     try {
-      let data = await ctx.invoke('list', [pageSize, page * pageSize]);
+      let data = await ctx.invoke('list', [pageSize, page * pageSize, folder]);
       if (mine !== seq || ctx.signal.aborted) return;
       // 删到本页空了（或总数变少）就往回退一页再取一次。
       const count = typeof data?.count === 'number' ? data.count : 0;
       const lastPage = Math.max(0, Math.ceil(count / pageSize) - 1);
       if (page > lastPage) {
         page = lastPage;
-        data = await ctx.invoke('list', [pageSize, page * pageSize]);
+        data = await ctx.invoke('list', [pageSize, page * pageSize, folder]);
         if (mine !== seq || ctx.signal.aborted) return;
       }
       render(data);
@@ -946,6 +1042,237 @@ function galleryPanel(ctx) {
   }, 30000);
 
   paintPager();
+  void reload(true);
+}
+
+// ---------------------------------------------------------------------------
+// 参考图页
+// ---------------------------------------------------------------------------
+
+function refsPanel(ctx) {
+  const tx = text(ctx.language);
+  injectStyle(ctx);
+
+  const sheet = ctx.ui.sheet({ title: tx.refsTitle, en: tx.refsEn || undefined, desc: tx.refsDesc });
+  ctx.root.appendChild(sheet.el);
+  const body = sheet.body;
+
+  const stats = ctx.ui.statgrid();
+  body.appendChild(stats);
+
+  const actions = ctx.ui.actions();
+  body.appendChild(actions);
+
+  const note = ctx.ui.msgline('');
+  body.appendChild(note);
+  const say = (line) => {
+    note.textContent = line || '';
+  };
+
+  // 添加区：路径（可浏览）+ 名字 + 文件夹 + 来源。
+  const addBox = ctx.ui.h('div', 'iw-addr');
+  const pathInput = ctx.ui.input({ placeholder: tx.refsPathPh });
+  const nameInput = ctx.ui.input({ placeholder: tx.refsNamePh });
+  const folderInput = ctx.ui.input({ placeholder: tx.refsFolderPh });
+  const sourceInput = ctx.ui.input({ placeholder: tx.refsSourcePh });
+  const pickBtn = ctx.ui.button(tx.refsPick, { size: 'sm', onClick: () => { void pickFile(); } });
+  const addBtn = ctx.ui.button(tx.refsDoAdd, { variant: 'primary', size: 'sm', onClick: () => { void add(); } });
+  addBox.append(pathInput, nameInput, folderInput, sourceInput, pickBtn, addBtn);
+  const addSection = ctx.ui.section(tx.refsAdd, tx.folderTip);
+  addSection.appendChild(addBox);
+  body.appendChild(addSection);
+
+  let folder;
+  const chips = ctx.ui.h('div', 'iw-chips');
+  body.appendChild(chips);
+
+  const grid = ctx.ui.h('div', 'iw-grid');
+  body.appendChild(grid);
+
+  const urls = makeUrlCache(ctx);
+  let total = 0;
+  let seq = 0;
+
+  const paintChips = (folders) => {
+    chips.replaceChildren();
+    const list = [
+      { value: undefined, label: tx.folderAll, count: total },
+      { value: '', label: tx.folderRoot, count: 0 },
+      ...(Array.isArray(folders) ? folders.map((f) => ({ value: f.name, label: f.name, count: f.count })) : []),
+    ];
+    for (const f of list) {
+      const btn = ctx.ui.h('button', `iw-chip${folder === f.value ? ' on' : ''}`);
+      btn.type = 'button';
+      btn.textContent = f.label;
+      if (f.count && f.value !== undefined) btn.appendChild(ctx.ui.h('span', 'n', String(f.count)));
+      btn.addEventListener('click', () => {
+        if (folder === f.value) return;
+        folder = f.value;
+        void reload(false);
+      });
+      chips.appendChild(btn);
+    }
+  };
+
+  const render = (data) => {
+    const items = Array.isArray(data?.items) ? data.items : [];
+    total = typeof data?.count === 'number' ? Math.max(data.count, items.length) : items.length;
+    paintChips(data?.folders);
+    stats.replaceChildren(
+      ctx.ui.stat({ k: tx.refsCount, v: String(total) }),
+      ctx.ui.stat({ k: tx.bytes, v: ctx.ui.fmt.bytes(data?.totalBytes ?? 0) }),
+      ctx.ui.stat({ k: tx.shown, v: String(items.length) }),
+    );
+    grid.replaceChildren();
+    if (!items.length) {
+      grid.appendChild(ctx.ui.h('div', 'iw-empty', tx.refsEmpty));
+      return;
+    }
+    for (const item of items) grid.appendChild(card(item));
+  };
+
+  const card = (item) => {
+    const el = ctx.ui.h('div', 'iw-card');
+    el.dataset.id = item.id;
+    const img = ctx.ui.h('img', 'iw-thumb');
+    img.alt = item.name || item.file;
+    img.loading = 'lazy';
+    el.appendChild(img);
+    urls.forId(item.id)
+      .then((url) => {
+        if (!ctx.signal.aborted) img.src = url;
+      })
+      .catch(() => {
+        img.alt = `${tx.loadBad}: ${item.id}`;
+      });
+    const meta = ctx.ui.h('div', 'iw-meta');
+    const nameRow = ctx.ui.h('div', 'iw-name', item.name || item.file);
+    if (item.folder) nameRow.appendChild(ctx.ui.h('span', 'iw-folder', item.folder));
+    meta.appendChild(nameRow);
+    meta.appendChild(ctx.ui.h('div', 'iw-sub', `${item.file} · ${ctx.ui.fmt.bytes(item.bytes)}${item.source ? ` · ${item.source}` : ''}`));
+    const bar = ctx.ui.h('div', 'iw-row');
+    bar.append(
+      ctx.ui.button(tx.refsRename, { size: 'sm', onClick: () => askName(item) }),
+      ctx.ui.copyButton(item.path, { label: tx.copyPath }),
+      ctx.ui.button(tx.refsRemove, { variant: 'danger', size: 'sm', onClick: () => { void drop(item); } }),
+    );
+    meta.appendChild(bar);
+    el.appendChild(meta);
+    return el;
+  };
+
+  const askName = (item) => {
+    const box = ctx.ui.h('div');
+    const input = ctx.ui.input({ placeholder: item.name || item.file });
+    input.value = item.name || '';
+    const bar = ctx.ui.actions();
+    const drawer = ctx.ui.drawer(tx.refsRenameAsk, box);
+    bar.append(ctx.ui.button(tx.refsSave, {
+      variant: 'primary',
+      onClick: async () => {
+        const name = input.value.trim();
+        if (!name) {
+          ctx.ui.toast(tx.refsNeedName, 'bad');
+          return;
+        }
+        try {
+          await ctx.invoke('rename', [item.id, name]);
+          drawer.dispose();
+          ctx.ui.toast(tx.refsRenamed, 'ok');
+          await reload(false);
+        } catch (err) {
+          ctx.ui.toast(message(err), 'bad');
+        }
+      },
+    }));
+    box.append(ctx.ui.h('div', 'iw-sub', item.file), input, bar);
+  };
+
+  const add = async () => {
+    const path = pathInput.value.trim();
+    if (!path) {
+      ctx.ui.toast(tx.refsNeedPath, 'bad');
+      return;
+    }
+    const release = ctx.ui.busy(tx.busier, tx.refsDoAdd);
+    try {
+      const res = await ctx.invoke('add', [path, {
+        name: nameInput.value.trim(),
+        folder: folderInput.value.trim(),
+        source: sourceInput.value.trim(),
+      }]);
+      pathInput.value = '';
+      nameInput.value = '';
+      ctx.ui.toast(`${tx.refsAdded}: ${res?.item?.name || path}`, 'ok');
+      if (res?.renamed) ctx.ui.toast(tx.refsPet, 'ok');
+      await reload(false);
+    } catch (err) {
+      ctx.ui.toast(message(err), 'bad');
+    } finally {
+      release.dispose();
+    }
+  };
+
+  const pickFile = async () => {
+    if (typeof ctx.pickPath !== 'function') {
+      ctx.ui.toast(tx.refsPickBad, 'bad');
+      return;
+    }
+    try {
+      const picked = await ctx.pickPath({ kind: 'file', title: tx.refsAdd });
+      const p = typeof picked === 'string' ? picked : (picked?.path || picked?.file || '');
+      if (p) {
+        pathInput.value = p;
+        if (!nameInput.value) nameInput.value = String(p).split(/[\\/]/).pop() || '';
+      }
+    } catch (err) {
+      ctx.ui.toast(message(err), 'bad');
+    }
+  };
+
+  const drop = async (item) => {
+    const ok = await ctx.ui.confirm({ title: tx.refsRemoveAsk, body: `${tx.refsRemoveBody}\n${item.file}`, danger: true });
+    if (!ok) return;
+    try {
+      await ctx.invoke('remove', [item.id]);
+      urls.forget(item.id);
+      await reload(false);
+      ctx.ui.toast(tx.refsRemoved, 'ok');
+    } catch (err) {
+      ctx.ui.toast(message(err), 'bad');
+    }
+  };
+
+  const openFolder = async () => {
+    try {
+      const res = await ctx.invoke('openFolder', []);
+      if (!res?.ok) ctx.ui.toast(res?.detail || tx.openFolderBad, 'bad');
+    } catch (err) {
+      ctx.ui.toast(message(err), 'bad');
+    }
+  };
+
+  const reload = async (busy) => {
+    const mine = ++seq;
+    const release = busy ? ctx.ui.busy(tx.busier, tx.refresh) : null;
+    try {
+      const data = await ctx.invoke('list', [120, folder]);
+      if (mine !== seq || ctx.signal.aborted) return;
+      render(data);
+      say('');
+    } catch (err) {
+      if (mine !== seq) return;
+      say(`${tx.loadBad}：${message(err)}`);
+    } finally {
+      if (release) release.dispose();
+    }
+  };
+
+  actions.append(
+    ctx.ui.button(tx.refresh, { size: 'sm', onClick: () => { void reload(true); } }),
+    ctx.ui.button(tx.openFolder, { size: 'sm', onClick: () => { void openFolder(); } }),
+  );
+
   void reload(true);
 }
 
@@ -1705,6 +2032,7 @@ function statusPanel(ctx) {
 export default {
   panels: {
     gallery: { mount: galleryPanel },
+    refs: { mount: refsPanel },
     status: { mount: statusPanel },
   },
 };

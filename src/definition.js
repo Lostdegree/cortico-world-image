@@ -13,11 +13,18 @@ export const imageDefinition = {
   defaults: () => structuredClone(DEFAULTS),
   /**
    * 自描述（框架 0.2 起必需）：全部工具与会推出的事件，给人和扩展市场看，不进提示词。
-   * 工具表来自 src/tools.js，与实例 tools() 同一份；这个 World 不推事件（面板推送走 stream，不算事件）。
+   * 工具表来自 src/tools.js，与实例 tools() 同一份。
    */
   describe: {
     tools: toolDescribe(),
-    events: [],
+    events: [{
+      type: 'image.refadded',
+      description: {
+        zh: '用户往参考图库加了新图：叫醒桌宠，让它给这些图起短名字（起好后用 image_ref rename 写回）。',
+        en: 'The user added pictures to the reference library: wake the pet so it gives them short names (write them back with image_ref rename).',
+      },
+      trigger: 'flush',
+    }],
   },
   preflight: () => {
     if (typeof fetch !== 'function' || typeof FormData !== 'function' || typeof Blob !== 'function') {
