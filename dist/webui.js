@@ -168,7 +168,7 @@ const ZH = {
   chainWfWarn: '能存，但这些占位符不认识，会被当成字面量：{list}',
   chainWfEmpty: '不用自定义工作流就留空——插件会用内置的 txt2img / img2img 流程。',
   chainWfDenoise: '这一档设了 denoise = {v}，但工作流里没有 {{denoise}}，实际用的是{used}。把 KSampler 的 denoise 改成 {{denoise}} 这个值才会生效。',
-  chainWfDenoiseNone: '插件的默认值（改图 0.6 / 出图 1）',
+  chainWfDenoiseNone: '插件的默认值（改图 0.4 / 出图 1）',
   chainAdvDenoiseHint: 'denoise 只影响「改图」：出图没有参考图，固定按 1 跑。想让这里或单次参数生效，自定义工作流里必须把 KSampler 的 denoise 写成 {{denoise}}。',
   chainUnetInAdv: '已用高级参数里的裸 UNet',
   chainNeedUnetParts: '裸 UNet 还差文本编码器 / VAE',
@@ -348,7 +348,7 @@ const EN = {
   chainWfWarn: 'Saves, but these placeholders are unknown and will stay literal: {list}',
   chainWfEmpty: 'Leave empty to use the built-in txt2img / img2img graphs.',
   chainWfDenoise: 'This entry sets denoise = {v}, but the workflow has no {{denoise}}, so {used} is used instead. Change the KSampler denoise to {{denoise}} for this value to apply.',
-  chainWfDenoiseNone: 'the plugin default (0.6 for edits, 1 for draws)',
+  chainWfDenoiseNone: 'the plugin default (0.4 for edits, 1 for draws)',
   chainAdvDenoiseHint: 'denoise only affects edits: a draw has no reference picture and always runs at 1. For this field or a one-off denoise to apply, the custom workflow must set the KSampler denoise to {{denoise}}.',
   chainUnetInAdv: 'using the bare UNet from Advanced',
   chainNeedUnetParts: 'bare UNet still needs a text encoder / VAE',
@@ -462,7 +462,7 @@ function chainBodyValue(entry) {
 
 /**
  * 工作流里写死的 denoise（KSampler 那类节点的 inputs.denoise）：
- * 面板提醒里报个准数，用户才知道自己看到的是 0.6 还是别的。
+ * 面板提醒里报个准数，用户才知道自己看到的是 0.4 还是别的。
  */
 function literalDenoiseOf(workflow) {
   if (!workflow || typeof workflow !== 'object') return null;
@@ -493,7 +493,7 @@ function chainExampleJson() {
       cfg: 7,
       sampler: 'euler',
       scheduler: 'normal',
-      denoise: 0.6,
+      denoise: 0.4,
     },
     {
       name: 'cloud',
@@ -1587,7 +1587,7 @@ function statusPanel(ctx) {
       negWrap,
       ctx.ui.field(tx.chainAdvSteps, fieldOf('steps', '25')),
       ctx.ui.field(tx.chainAdvCfg, fieldOf('cfg', '7')),
-      ctx.ui.field(tx.chainAdvDenoise, fieldOf('denoise', '0.6')),
+      ctx.ui.field(tx.chainAdvDenoise, fieldOf('denoise', '0.4')),
       ctx.ui.field(tx.chainAdvSampler, pick('sampler', ['euler', 'euler_ancestral', 'dpmpp_2m', 'dpmpp_2m_sde', 'dpmpp_sde', 'ddim', 'heun', 'lms'], 'euler')),
       ctx.ui.field(tx.chainAdvScheduler, pick('scheduler', ['normal', 'karras', 'exponential', 'sgm_uniform', 'simple', 'ddim_uniform'], 'normal')),
     );

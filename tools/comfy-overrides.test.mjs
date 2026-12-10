@@ -28,7 +28,7 @@ test('built-in workflows apply all values and retain defaults', () => {
   assert.equal(draw[5].inputs.width, 800);
   assert.equal(draw[5].inputs.height, 600);
   assert.equal(txt2ImgWorkflow()[3].inputs.denoise, 1);
-  assert.equal(img2ImgWorkflow()[3].inputs.denoise, 0.6);
+  assert.equal(img2ImgWorkflow()[3].inputs.denoise, 0.4);
 });
 
 test('world sends overrides for draw and edit, rejects unsupported cloud', async () => {

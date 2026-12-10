@@ -271,14 +271,14 @@ pnpm add "D:\path\to\cortico-world-image" --ignore-workspace
 | `unet` / `textEncoder` / `vaeName` | 裸 UNet 三件套：`ComfyUI/models/diffusion_models`、`text_encoders`、`vae` 里的文件名。**填了 `unet` 就顶掉 `ckpt`**，只出裸 UNet 那份工作流 |
 | `textEncoderType` | `unet` 的文本编码器类型，默认 `stable_diffusion`；Qwen 系编码器填 `qwen_image`（还认 `sd3` / `flux` / `cosmos` / `lumina2`） |
 | `loras` | ComfyUI 的 LoRA：`["add_detail.safetensors:0.6", {"name":"x.safetensors","strength":0.4,"clipStrength":0.25}]`（名字带扩展名，文件得先在 ComfyUI 的 `models/loras` 里） |
-| `steps` / `cfg` / `sampler` / `scheduler` / `denoise` / `negative` | ComfyUI 采样参数（默认 25 / 7 / euler / normal / 0.6）。`denoise` 只影响**改图**（0.6 起改得明显，只微调用 0.2~0.35）；出图没有参考图，固定按 1 跑。自定义工作流里要把 KSampler 的 `denoise` 写成 `{{denoise}}`，这个值才吃得到（0.10.1 起没接占位符会在回执里明说） |
+| `steps` / `cfg` / `sampler` / `scheduler` / `denoise` / `negative` | ComfyUI 采样参数（默认 25 / 7 / euler / normal / 0.4）。`denoise` 只影响**改图**（0.6 起改得明显，只微调用 0.2~0.35）；出图没有参考图，固定按 1 跑。自定义工作流里要把 KSampler 的 `denoise` 写成 `{{denoise}}`，这个值才吃得到（0.10.1 起没接占位符会在回执里明说） |
 | `workflow` | 自定义 ComfyUI API 工作流（对象）。给了就整份替换内置模板，占位符见下。面板里点本地档的「工作流」按钮粘贴即可，不用手写 JSON |
 | `edit` | `false` = 这一档只用来画、不接改图（改图会跳到下一档） |
 | `enabled` | `false` = 跳过这一档 |
 
 工具的 `model` 可以按档名、checkpoint、UNet 或云模型名点名；`image_models` 可列出档名和可用状态。默认点名严格执行，失败不换档。开启 `namedModelFallback` 后，先试指定档，再按原链顺序试其他档；默认仅在本机回环地址之间或同一远端 origin 内兜底，启用 `allowCrossEndpointFallback` 才允许其他地址。未点名时保持原有链行为，因此链中云端档仍可能收到提示词或参考图并产生费用。
 
-`image_draw` 和 `image_edit` 可单次指定 `steps`（1–150）、`cfg`（0–30）、`seed`（非负安全整数）、`negative` 及 `denoise`（0–1；出图默认 1、改图默认 0.6）。`size` 保持原有尺寸、比例或别名用法。不填时采用模型档配置；这些参数不会改写配置。ComfyUI 自定义工作流必须包含对应占位符才能使用单次覆盖；云端不支持这些本地采样参数时会明确失败或尝试其他支持的档，而不会假装生效。
+`image_draw` 和 `image_edit` 可单次指定 `steps`（1–150）、`cfg`（0–30）、`seed`（非负安全整数）、`negative` 及 `denoise`（0–1；出图默认 1、改图默认 0.4）。`size` 保持原有尺寸、比例或别名用法。不填时采用模型档配置；这些参数不会改写配置。ComfyUI 自定义工作流必须包含对应占位符才能使用单次覆盖；云端不支持这些本地采样参数时会明确失败或尝试其他支持的档，而不会假装生效。
 
 状态页的「模型链」卡片默认就是友好编辑：一档一张小卡片，填「名称 / 类型 / 地址 / 模型或 ckpt」，
 用「上移 / 下移」调优先级、「删除」去掉一档，「＋ 本地 ComfyUI」「＋ 云端接口」加档。

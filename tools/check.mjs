@@ -1648,7 +1648,7 @@ try {
   check(!!findByText(advBox, '还没加 LoRA；只用 checkpoint 出图就留空。'), '高级面板里先说清「没有 LoRA」');
   const advNumInputs = advBox ? findAll(advBox, (el) => el.tagName === 'INPUT') : [];
   check(
-    ['25', '7', '0.6'].every((ph) => advNumInputs.some((el) => el.placeholder === ph)),
+    ['25', '7', '0.4'].every((ph) => advNumInputs.some((el) => el.placeholder === ph)),
     '高级面板里有 steps / cfg / denoise 三个数字框',
     JSON.stringify(advNumInputs.map((el) => el.placeholder)),
   );
@@ -1680,7 +1680,7 @@ try {
   const advInputs = findAll(advBox, (el) => el.tagName === 'INPUT');
   const stepsInput = advInputs.find((el) => el.placeholder === '25');
   const cfgInput = advInputs.find((el) => el.placeholder === '7');
-  const denoiseInput = advInputs.find((el) => el.placeholder === '0.6');
+  const denoiseInput = advInputs.find((el) => el.placeholder === '0.4');
   stepsInput.value = '32';
   fire(stepsInput, 'input');
   cfgInput.value = '6.5';
@@ -1863,7 +1863,7 @@ try {
   await tick(30);
   const denAdvBox = findAll(chainRoot, (el) => String(el.className).split(/\s+/).includes('iw-chainadv'))
     .filter((el) => walk(el).some((it) => String(it.textContent ?? '').includes('LoRA'))).at(-1);
-  const denAdvInput = denAdvBox ? findAll(denAdvBox, (el) => el.tagName === 'INPUT').find((el) => el.placeholder === '0.6') : null;
+  const denAdvInput = denAdvBox ? findAll(denAdvBox, (el) => el.tagName === 'INPUT').find((el) => el.placeholder === '0.4') : null;
   check(!!denAdvInput, '高级面板里能找到 denoise 数字框');
   denAdvInput.value = '0.9';
   fire(denAdvInput, 'input');

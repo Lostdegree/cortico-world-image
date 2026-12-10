@@ -89,7 +89,7 @@ export function parseChainEntries(raw, legacy = {}) {
     cfg: 7,
     sampler: 'euler',
     scheduler: 'normal',
-    denoise: 0.6,
+    denoise: 0.4,
     negative: '',
     ckpt: '',
     unet: '',
