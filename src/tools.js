@@ -75,7 +75,7 @@ export const TOOL_SPECS = [
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'What to change or how to restyle it.' },
-        image: { type: 'string', description: 'Source picture: gallery id, reference-library name, absolute path, or relative path (image dir / reference library dir / bot workspace).' },
+        image: { type: 'string', description: 'Source picture: gallery id, reference-library name, absolute path, or relative path (tried against image dir, reference-library dir, bot workspace, then current working dir). Prefixes like log: are stripped.' },
         images: {
           type: 'array',
           items: { type: 'string' },

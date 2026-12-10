@@ -454,7 +454,7 @@ export class ImageWorld {
     }
     if (missing.length) {
       return {
-        text: `[image_edit 没执行] 找不到${missing.length > 1 ? `这 ${missing.length} 张` : '那张'}图：${missing.join('、')}。可以给：参考图库里的名字、image_gallery 里的编号，或绝对/相对路径（相对路径按图片目录、参考图库目录、bot 目录依次找）。`,
+        text: `[image_edit 没执行] 找不到${missing.length > 1 ? `这 ${missing.length} 张` : '那张'}图：${missing.join('、')}。可以给：参考图库里的名字、image_gallery 里的编号，或绝对/相对路径（相对路径按图片目录、参考图库目录、bot 工作区、当前工作目录依次找；log: 前缀会自动去掉）。`,
         failed: true,
       };
     }
@@ -828,10 +828,12 @@ export class ImageWorld {
   /**
    * 作品编号、参考图名字、绝对路径、相对路径都认。
    *
-   * 相对路径依次试：图片根目录 → 参考图库目录 → bot 目录 → 进程工作目录。
+   * 相对路径依次试四站：图片目录 → 参考图库目录 → bot 工作区（workspace，含 blobs）
+   * → 当前工作目录（进程 cwd，兜底再试会话媒体目录 data/media）。
+   * 桌宠常把回执里的 `log:xxxx.jpg` 整串抄回来，所以先剥掉 `log:` / `[图片:…]` 这类前缀再找。
    */
   #localOf(ref) {
-    const raw = asText(ref).replace(/^["']|["']$/g, '');
+    const raw = this.#cleanRef(ref);
     if (!raw) return null;
     const works = this.#galleryFor().get(raw);
     if (works && existsSync(works.path) && this.#isFile(works.path)) {
@@ -845,17 +847,35 @@ export class ImageWorld {
       const hit = this.#fileOfPath(raw);
       return hit ? { ...hit, from: '绝对路径' } : null;
     }
-    const bases = [
-      [this.dir(), '图片目录'],
-      [this.refsDir(), '参考图库目录'],
-      [this.botDir, 'bot 目录'],
-      [process.cwd(), '工作目录'],
+    const stations = [
+      ['图片目录', [this.dir()]],
+      ['参考图库目录', [this.refsDir()]],
+      ['bot 工作区', [join(this.botDir, 'workspace', 'blobs'), join(this.botDir, 'workspace'), this.botDir]],
+      ['当前工作目录', [process.cwd(), join(this.dataDir, 'media')]],
     ];
-    for (const [base, from] of bases) {
-      const hit = this.#fileOfPath(resolve(base, raw));
-      if (hit) return { ...hit, from };
+    for (const [from, dirs] of stations) {
+      for (const base of dirs) {
+        const hit = this.#fileOfPath(resolve(base, raw));
+        if (hit) return { ...hit, from };
+      }
     }
     return null;
+  }
+
+  /** 把桌宠抄回来的引用洗干净：`log:`、`[图片:…]`、引号都剥掉。 */
+  #cleanRef(ref) {
+    let raw = asText(ref);
+    for (let i = 0; i < 3; i += 1) {
+      const before = raw;
+      raw = raw
+        .trim()
+        .replace(/^log:\s*/i, '')
+        .replace(/^\[图片[:：]([\s\S]*)\]$/, '$1')
+        .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+        .trim();
+      if (raw === before) break;
+    }
+    return raw;
   }
 
   #isFile(path) {

@@ -963,7 +963,19 @@ try {
   const renameMissing = await refTool.handler({ action: 'rename', ref: '没有这张', name: 'x' });
   check(renameMissing?.failed === true, 'rename 找不到时失败');
   const showRel = await tools.find((t) => t.name === 'image_show').handler({ id: 'ref-second.png' });
-  check(!!showRel && !showRel.failed, 'image_show 认相对路径（按 bot 目录找）', JSON.stringify(showRel).slice(0, 140));
+  check(!!showRel && !showRel.failed, 'image_show 认相对路径（按 bot 工作区找）', JSON.stringify(showRel).slice(0, 140));
+
+  // 0.12.1：相对路径多认两站（bot 工作区 blobs、会话媒体目录），回执里的 log: 前缀自动剥掉。
+  mkdirSync(join(botDir, 'workspace', 'blobs'), { recursive: true });
+  writeFileSync(join(botDir, 'workspace', 'blobs', 'blob-ref.png'), tinyPng);
+  const showBlob = await tools.find((t) => t.name === 'image_show').handler({ id: 'blob-ref.png' });
+  check(!!showBlob && !showBlob.failed, 'image_show 认 bot 工作区（workspace/blobs）里的相对路径', JSON.stringify(showBlob).slice(0, 140));
+  mkdirSync(join(dataDir, 'media'), { recursive: true });
+  writeFileSync(join(dataDir, 'media', 'logged.png'), tinyPng);
+  const showLog = await tools.find((t) => t.name === 'image_show').handler({ id: 'log:logged.png' });
+  check(!!showLog && !showLog.failed, 'image_show 认 log: 前缀（文件在会话媒体目录）', JSON.stringify(showLog).slice(0, 140));
+  const editLog = await tools.find((t) => t.name === 'image_edit').handler({ image: 'log:logged.png', prompt: '改成夜景' });
+  check(!String(editLog?.text).includes('找不到'), 'image_edit 也认 log: 前缀（不报找不到）', String(editLog?.text).slice(0, 140));
 
   const refsEnv = makeEnv(world, 'refs');
   bundle.panels.refs.mount(refsEnv.ctx);
