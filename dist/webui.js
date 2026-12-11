@@ -72,6 +72,7 @@ const ZH = {
   refsDoAdd: '添加',
   refsAdded: '已加入参考图库',
   refsDropBad: '没收到图片：请从资源管理器把图片文件拖进来（一次可以拖多张），别拖文件夹或网页上的图。',
+  refsDropNow: '松手就加进当前选中的文件夹',
   rescanDone: '已刷新：磁盘上的文件夹已同步',
   rescanDoneScan: '已刷新：文件夹和磁盘上的新图都同步了',
   refsRename: '改名',
@@ -255,6 +256,7 @@ const EN = {
   refsDoAdd: 'Add',
   refsAdded: 'Added to the reference library',
   refsDropBad: 'No picture received: drag picture files from Explorer (several at once is fine), not folders or web images.',
+  refsDropNow: 'Release to add into the selected folder',
   rescanDone: 'Refreshed: folders on disk are in sync',
   rescanDoneScan: 'Refreshed: folders and new pictures on disk are in sync',
   refsRename: 'Rename',
@@ -1335,18 +1337,34 @@ function refsPanel(ctx) {
     }
   };
 
-  // 拖放：把资源管理器里的图片直接拖进展示区（可多选），落到当前 chip 的文件夹里。
-  const dragOn = (event) => {
+  // 拖放：整块面板都能接（不只是展示区），落点就算面板里的任意元素。
+  // 1) 展示区自己挂一份（老路径，也方便测试）；2) document 捕获阶段再挂一份，
+  //    这样卡片、输入框、任何遮罩都盖不住拖放事件。
+  const inPanel = (event) => {
+    const target = event?.target;
+    if (target && typeof sheet.el.contains === 'function' && sheet.el.contains(target)) return true;
+    const x = Number(event?.clientX);
+    const y = Number(event?.clientY);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    if (typeof sheet.el.getBoundingClientRect !== 'function') return false;
+    const rect = sheet.el.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  };
+  const dragOn = (event, forced = false) => {
+    if (!forced && !inPanel(event)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-    grid.classList.add('iw-drop-on');
+    sheet.el.classList.add('iw-drop-on');
+    say(tx.refsDropNow);
   };
-  grid.addEventListener('dragover', dragOn);
-  grid.addEventListener('dragenter', dragOn);
-  grid.addEventListener('dragleave', () => grid.classList.remove('iw-drop-on'));
-  grid.addEventListener('drop', (event) => {
-    event.preventDefault();
-    grid.classList.remove('iw-drop-on');
+  const dragOff = () => {
+    sheet.el.classList.remove('iw-drop-on');
+  };
+  const onDrop = (event, forced = false) => {
+    if (!forced && !inPanel(event)) return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    dragOff();
     const paths = dropPaths(event);
     const files = [...(event?.dataTransfer?.files || [])]
       .filter((f) => /^image\//i.test(f?.type || '') || /\.(png|jpe?g|webp)$/i.test(String(f?.name || '')));
@@ -1365,7 +1383,33 @@ function refsPanel(ctx) {
       }
       await addPaths(paths, uploads);
     })();
-  });
+  };
+  const gridDrag = (event) => dragOn(event, true);
+  const gridDrop = (event) => onDrop(event, true);
+  grid.addEventListener('dragover', gridDrag);
+  grid.addEventListener('dragenter', gridDrag);
+  grid.addEventListener('dragleave', dragOff);
+  grid.addEventListener('drop', gridDrop);
+
+  const doc = sheet.el.ownerDocument || (typeof document === 'undefined' ? null : document);
+  const docDrag = (event) => dragOn(event, false);
+  const docDrop = (event) => onDrop(event, false);
+  doc?.addEventListener('dragover', docDrag, true);
+  doc?.addEventListener('dragenter', docDrag, true);
+  doc?.addEventListener('dragleave', dragOff, true);
+  doc?.addEventListener('drop', docDrop, true);
+  const stopDrag = () => {
+    sheet.el.classList.remove('iw-drop-on');
+    doc?.removeEventListener('dragover', docDrag, true);
+    doc?.removeEventListener('dragenter', docDrag, true);
+    doc?.removeEventListener('dragleave', dragOff, true);
+    doc?.removeEventListener('drop', docDrop, true);
+  };
+  if (ctx.signal && typeof ctx.signal.addEventListener === 'function') {
+    ctx.signal.addEventListener('abort', stopDrag, { once: true });
+  } else if (typeof ctx.own === 'function') {
+    ctx.own({ dispose: stopDrag });
+  }
 
   const drop = async (item) => {
     const ok = await ctx.ui.confirm({ title: tx.refsRemoveAsk, body: `${tx.refsRemoveBody}\n${item.file}`, danger: true });
