@@ -60,8 +60,8 @@ const ZH = {
   folderEmpty: '这个文件夹里还没有图。',
   refsTitle: '参考图',
   refsEn: 'References',
-  refsDesc: '改图用的参考图。放进来就能按名字给桌宠用（image_edit 的 image 填名字）；也可以在磁盘上直接建子文件夹分类。拖图进来会落到当前选中的文件夹。',
-  refsEmpty: '参考图库还是空的。点「添加参考图」把本地图片拷进来，或者直接把图片拖进来。',
+  refsDesc: '改图用的参考图。放进来就能按名字给桌宠用（image_edit 的 image 填名字）；也可以在磁盘上直接建子文件夹分类。把图片拖到下面的展示区就会落到当前选中的文件夹。',
+  refsEmpty: '参考图库还是空的。点「添加参考图」把本地图片拷进来，或者把图片拖进下面的展示区。',
   refsAdd: '＋ 添加参考图',
   refsPick: '浏览…',
   refsMulti: '选多张…',
@@ -74,10 +74,6 @@ const ZH = {
   refsAdded: '已加入参考图库',
   refsDropBad: '没收到图片：请从资源管理器把图片文件拖进来（一次可以拖多张），别拖文件夹或网页上的图。',
   refsDropNow: '松手就加进当前选中的文件夹',
-  dragDiag: '拖放诊断：',
-  dragDiagIn: '面板内',
-  dragDiagOut: '面板外',
-  dragDiag0: '拖放诊断：还没收到任何拖放事件（拖动时这里会变成计数）',
   rescanDone: '已刷新：磁盘上的文件夹已同步',
   rescanDoneScan: '已刷新：文件夹和磁盘上的新图都同步了',
   refsRename: '改名',
@@ -249,8 +245,8 @@ const EN = {
   folderEmpty: 'This folder has no pictures yet.',
   refsTitle: 'References',
   refsEn: 'References',
-  refsDesc: 'Reference pictures for image_edit: hand a name to the pet (image_edit image field), or organise them in subfolders on disk. Dropped pictures land in the selected folder.',
-  refsEmpty: 'The reference library is empty. Use "Add reference" to copy a local picture in, or just drag pictures here.',
+  refsDesc: 'Reference pictures for image_edit: hand a name to the pet (image_edit image field), or organise them in subfolders on disk. Pictures dropped onto the grid land in the selected folder.',
+  refsEmpty: 'The reference library is empty. Use "Add reference" to copy a local picture in, or drop pictures onto the grid below.',
   refsAdd: '+ Add reference',
   refsPick: 'Browse…',
   refsMulti: 'Pick several…',
@@ -263,10 +259,6 @@ const EN = {
   refsAdded: 'Added to the reference library',
   refsDropBad: 'No picture received: drag picture files from Explorer (several at once is fine), not folders or web images.',
   refsDropNow: 'Release to add into the selected folder',
-  dragDiag: 'Drag diagnostics: ',
-  dragDiagIn: 'inside panel',
-  dragDiagOut: 'outside panel',
-  dragDiag0: 'Drag diagnostics: no drag event received yet (this line turns into counters while you drag)',
   rescanDone: 'Refreshed: folders on disk are in sync',
   rescanDoneScan: 'Refreshed: folders and new pictures on disk are in sync',
   refsRename: 'Rename',
@@ -1160,9 +1152,6 @@ function refsPanel(ctx) {
   const say = (line) => {
     note.textContent = line || '';
   };
-  // 拖放诊断：常驻一行计数，拖动时看它就知道事件有没有到页面。
-  const diagLine = ctx.ui.h('div', 'hint mono', tx.dragDiag0);
-  body.appendChild(diagLine);
 
   // 添加区：路径（可浏览、可多张）+ 名字（留空就用文件名/交给桌宠）。
   // 落进哪个文件夹由下面选中的 chip 决定，所以这里不再单放一个文件夹输入框。
@@ -1375,60 +1364,20 @@ function refsPanel(ctx) {
     }
   };
 
-  // 拖放：整块面板都能接（不只是展示区）。
-  // 监听挂在 window 的捕获阶段——最外层，卡片、输入框、任何遮罩都盖不住；
-  // 展示区自己再挂一份，兼容「假 DOM」测试。
-  // 诊断：面板里常驻一行计数，拖动时能看到事件到底有没有到页面。
-  let dragHits = 0;
-  let dropHits = 0;
-  const inPanel = (event) => {
-    const target = event?.target;
-    if (target && typeof sheet.el.contains === 'function' && sheet.el.contains(target)) return true;
-    const x = Number(event?.clientX);
-    const y = Number(event?.clientY);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-    if (typeof sheet.el.getBoundingClientRect !== 'function') return false;
-    const rect = sheet.el.getBoundingClientRect();
-    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-  };
-  // 同一个事件在 window 和展示区各触发一次，只计一次数。
-  const seen = (event) => {
-    if (!event || typeof event !== 'object') return false;
-    if (event.__iwDropSeen) return true;
-    try {
-      Object.defineProperty(event, '__iwDropSeen', { value: true, configurable: true });
-    } catch {
-      return false;
-    }
-    return false;
-  };
-  const showDiag = (event, inside) => {
-    if (typeof diagLine.textContent !== 'undefined') {
-      diagLine.textContent = `${tx.dragDiag} drag ${dragHits} / drop ${dropHits} / ${inside ? tx.dragDiagIn : tx.dragDiagOut}`;
-    }
-  };
-  const dragOn = (event, forced = false) => {
-    if (!forced && !seen(event)) dragHits += 1;
-    if (event?.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-    const inside = forced || inPanel(event);
-    showDiag(event, inside);
-    // 页面级一律挡掉默认行为，免得把图片拖成「用浏览器打开文件」。
+  // 拖放：只接展示区（画的格子本身），拖进来就入库，落到当前 chip 的文件夹里。
+  const dragOn = (event) => {
     event?.preventDefault?.();
-    if (!inside) return;
-    sheet.el.classList.add('iw-drop-on');
+    if (event?.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    grid.classList.add('iw-drop-on');
     say(tx.refsDropNow);
   };
   const dragOff = () => {
-    sheet.el.classList.remove('iw-drop-on');
+    grid.classList.remove('iw-drop-on');
   };
-  const onDrop = (event, forced = false) => {
-    if (!forced && !seen(event)) dropHits += 1;
+  const onDrop = (event) => {
     event?.preventDefault?.();
-    const inside = forced || inPanel(event);
-    showDiag(event, inside);
-    dragOff();
-    if (!inside) return;
     event?.stopPropagation?.();
+    dragOff();
     const paths = dropPaths(event);
     const files = [...(event?.dataTransfer?.files || [])]
       .filter((f) => /^image\//i.test(f?.type || '') || /\.(png|jpe?g|webp)$/i.test(String(f?.name || '')));
@@ -1448,32 +1397,10 @@ function refsPanel(ctx) {
       await addPaths(paths, uploads);
     })();
   };
-  const gridDrag = (event) => dragOn(event, true);
-  const gridDrop = (event) => onDrop(event, true);
-  grid.addEventListener('dragover', gridDrag);
-  grid.addEventListener('dragenter', gridDrag);
+  grid.addEventListener('dragover', dragOn);
+  grid.addEventListener('dragenter', dragOn);
   grid.addEventListener('dragleave', dragOff);
-  grid.addEventListener('drop', gridDrop);
-
-  const view = sheet.el.ownerDocument?.defaultView || (typeof window === 'undefined' ? null : window);
-  const winDrag = (event) => dragOn(event, false);
-  const winDrop = (event) => onDrop(event, false);
-  view?.addEventListener('dragover', winDrag, true);
-  view?.addEventListener('dragenter', winDrag, true);
-  view?.addEventListener('dragleave', dragOff, true);
-  view?.addEventListener('drop', winDrop, true);
-  const stopDrag = () => {
-    sheet.el.classList.remove('iw-drop-on');
-    view?.removeEventListener('dragover', winDrag, true);
-    view?.removeEventListener('dragenter', winDrag, true);
-    view?.removeEventListener('dragleave', dragOff, true);
-    view?.removeEventListener('drop', winDrop, true);
-  };
-  if (ctx.signal && typeof ctx.signal.addEventListener === 'function') {
-    ctx.signal.addEventListener('abort', stopDrag, { once: true });
-  } else if (typeof ctx.own === 'function') {
-    ctx.own({ dispose: stopDrag });
-  }
+  grid.addEventListener('drop', onDrop);
 
   const drop = async (item) => {
     const ok = await ctx.ui.confirm({ title: tx.refsRemoveAsk, body: `${tx.refsRemoveBody}\n${item.file}`, danger: true });
