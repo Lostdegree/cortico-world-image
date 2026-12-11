@@ -995,7 +995,8 @@ try {
   check(!!chipsBox && chipsBox.children.length >= 2, '有文件夹筛选条', String(chipsBox?.children?.length));
   check(!!findByText(refsEnv.root, '＋ 添加参考图'), '有添加区');
   const refInputs = findInputs(refsEnv.root);
-  check(refInputs.length === 2, '添加区有路径和名字两个输入框', String(refInputs.length));
+  // 前两个是路径/名字；第三个是隐藏的 <input type=file multiple>（「选多张…」用）。
+  check(refInputs.length === 3, '添加区有路径和名字两个输入框（外加隐藏的多选 input）', String(refInputs.length));
   refInputs[0].value = 'ref-second.png';
   refInputs[1].value = '第二张';
   findByText(refsEnv.root, '添加').click();

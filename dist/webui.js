@@ -64,6 +64,7 @@ const ZH = {
   refsEmpty: '参考图库还是空的。点「添加参考图」把本地图片拷进来，或者直接把图片拖进来。',
   refsAdd: '＋ 添加参考图',
   refsPick: '浏览…',
+  refsMulti: '选多张…',
   refsPickBad: '这个控制台没有打开文件选择器的能力，手动粘贴路径也行。',
   refsPathPh: '本地图片路径，如 D:\\pics\\xx.png（多张用分号隔开）',
   refsNamePh: '名字（留空就用文件名）',
@@ -73,6 +74,10 @@ const ZH = {
   refsAdded: '已加入参考图库',
   refsDropBad: '没收到图片：请从资源管理器把图片文件拖进来（一次可以拖多张），别拖文件夹或网页上的图。',
   refsDropNow: '松手就加进当前选中的文件夹',
+  dragDiag: '拖放诊断：',
+  dragDiagIn: '面板内',
+  dragDiagOut: '面板外',
+  dragDiag0: '拖放诊断：还没收到任何拖放事件（拖动时这里会变成计数）',
   rescanDone: '已刷新：磁盘上的文件夹已同步',
   rescanDoneScan: '已刷新：文件夹和磁盘上的新图都同步了',
   refsRename: '改名',
@@ -248,6 +253,7 @@ const EN = {
   refsEmpty: 'The reference library is empty. Use "Add reference" to copy a local picture in, or just drag pictures here.',
   refsAdd: '+ Add reference',
   refsPick: 'Browse…',
+  refsMulti: 'Pick several…',
   refsPickBad: 'This console cannot open a file picker; paste the path instead.',
   refsPathPh: 'Local picture path, e.g. D:\\pics\\xx.png (separate several with ;)',
   refsNamePh: 'Name (blank = file name)',
@@ -257,6 +263,10 @@ const EN = {
   refsAdded: 'Added to the reference library',
   refsDropBad: 'No picture received: drag picture files from Explorer (several at once is fine), not folders or web images.',
   refsDropNow: 'Release to add into the selected folder',
+  dragDiag: 'Drag diagnostics: ',
+  dragDiagIn: 'inside panel',
+  dragDiagOut: 'outside panel',
+  dragDiag0: 'Drag diagnostics: no drag event received yet (this line turns into counters while you drag)',
   rescanDone: 'Refreshed: folders on disk are in sync',
   rescanDoneScan: 'Refreshed: folders and new pictures on disk are in sync',
   refsRename: 'Rename',
@@ -1150,6 +1160,9 @@ function refsPanel(ctx) {
   const say = (line) => {
     note.textContent = line || '';
   };
+  // 拖放诊断：常驻一行计数，拖动时看它就知道事件有没有到页面。
+  const diagLine = ctx.ui.h('div', 'hint mono', tx.dragDiag0);
+  body.appendChild(diagLine);
 
   // 添加区：路径（可浏览、可多张）+ 名字（留空就用文件名/交给桌宠）。
   // 落进哪个文件夹由下面选中的 chip 决定，所以这里不再单放一个文件夹输入框。
@@ -1157,11 +1170,20 @@ function refsPanel(ctx) {
   const pathInput = ctx.ui.input({ placeholder: tx.refsPathPh });
   const nameInput = ctx.ui.input({ placeholder: tx.refsNamePh });
   const pickBtn = ctx.ui.button(tx.refsPick, { size: 'sm', onClick: () => { void pickFile(); } });
+  // 原生多选：不依赖拖放、也不受宿主单文件选择器限制——一次能选多张，直接读字节入库。
+  const fileInput = ctx.ui.h('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'image/png,image/jpeg,image/webp';
+  fileInput.multiple = true;
+  if (fileInput.style) fileInput.style.display = 'none';
+  fileInput.addEventListener('change', () => { void uploadPicked(); });
+  const multiBtn = ctx.ui.button(tx.refsMulti, { size: 'sm', onClick: () => { if (typeof fileInput.click === 'function') fileInput.click(); } });
   const addBtn = ctx.ui.button(tx.refsDoAdd, { variant: 'primary', size: 'sm', onClick: () => { void add(); } });
-  addBox.append(pathInput, nameInput, pickBtn, addBtn);
+  addBox.append(pathInput, nameInput, pickBtn, multiBtn, addBtn);
   const addSection = ctx.ui.section(tx.refsAdd, tx.folderTip);
   addSection.appendChild(addBox);
   body.appendChild(addSection);
+  body.appendChild(fileInput);
 
   let folder;
   let totalAll = 0;
@@ -1299,6 +1321,22 @@ function refsPanel(ctx) {
     return added;
   };
 
+  // 原生 <input type="file" multiple> 选中的图：读成字节交给世界端，一次多张。
+  const uploadPicked = async () => {
+    const files = [...(fileInput.files || [])];
+    if (!files.length) return;
+    const uploads = [];
+    for (const file of files) {
+      try {
+        uploads.push({ name: file.name, data: await fileToBase64(file) });
+      } catch (err) {
+        ctx.ui.toast(`${file.name}：${message(err)}`, 'bad');
+      }
+    }
+    try { fileInput.value = ''; } catch { /* 清空选择，方便再选同一批 */ }
+    await addPaths([], uploads);
+  };
+
   const add = async () => {
     const raw = pathInput.value.trim();
     if (!raw) {
@@ -1337,9 +1375,12 @@ function refsPanel(ctx) {
     }
   };
 
-  // 拖放：整块面板都能接（不只是展示区），落点就算面板里的任意元素。
-  // 1) 展示区自己挂一份（老路径，也方便测试）；2) document 捕获阶段再挂一份，
-  //    这样卡片、输入框、任何遮罩都盖不住拖放事件。
+  // 拖放：整块面板都能接（不只是展示区）。
+  // 监听挂在 window 的捕获阶段——最外层，卡片、输入框、任何遮罩都盖不住；
+  // 展示区自己再挂一份，兼容「假 DOM」测试。
+  // 诊断：面板里常驻一行计数，拖动时能看到事件到底有没有到页面。
+  let dragHits = 0;
+  let dropHits = 0;
   const inPanel = (event) => {
     const target = event?.target;
     if (target && typeof sheet.el.contains === 'function' && sheet.el.contains(target)) return true;
@@ -1350,10 +1391,30 @@ function refsPanel(ctx) {
     const rect = sheet.el.getBoundingClientRect();
     return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
   };
+  // 同一个事件在 window 和展示区各触发一次，只计一次数。
+  const seen = (event) => {
+    if (!event || typeof event !== 'object') return false;
+    if (event.__iwDropSeen) return true;
+    try {
+      Object.defineProperty(event, '__iwDropSeen', { value: true, configurable: true });
+    } catch {
+      return false;
+    }
+    return false;
+  };
+  const showDiag = (event, inside) => {
+    if (typeof diagLine.textContent !== 'undefined') {
+      diagLine.textContent = `${tx.dragDiag} drag ${dragHits} / drop ${dropHits} / ${inside ? tx.dragDiagIn : tx.dragDiagOut}`;
+    }
+  };
   const dragOn = (event, forced = false) => {
-    if (!forced && !inPanel(event)) return;
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    if (!forced && !seen(event)) dragHits += 1;
+    if (event?.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    const inside = forced || inPanel(event);
+    showDiag(event, inside);
+    // 页面级一律挡掉默认行为，免得把图片拖成「用浏览器打开文件」。
+    event?.preventDefault?.();
+    if (!inside) return;
     sheet.el.classList.add('iw-drop-on');
     say(tx.refsDropNow);
   };
@@ -1361,10 +1422,13 @@ function refsPanel(ctx) {
     sheet.el.classList.remove('iw-drop-on');
   };
   const onDrop = (event, forced = false) => {
-    if (!forced && !inPanel(event)) return;
-    event.preventDefault?.();
-    event.stopPropagation?.();
+    if (!forced && !seen(event)) dropHits += 1;
+    event?.preventDefault?.();
+    const inside = forced || inPanel(event);
+    showDiag(event, inside);
     dragOff();
+    if (!inside) return;
+    event?.stopPropagation?.();
     const paths = dropPaths(event);
     const files = [...(event?.dataTransfer?.files || [])]
       .filter((f) => /^image\//i.test(f?.type || '') || /\.(png|jpe?g|webp)$/i.test(String(f?.name || '')));
@@ -1391,19 +1455,19 @@ function refsPanel(ctx) {
   grid.addEventListener('dragleave', dragOff);
   grid.addEventListener('drop', gridDrop);
 
-  const doc = sheet.el.ownerDocument || (typeof document === 'undefined' ? null : document);
-  const docDrag = (event) => dragOn(event, false);
-  const docDrop = (event) => onDrop(event, false);
-  doc?.addEventListener('dragover', docDrag, true);
-  doc?.addEventListener('dragenter', docDrag, true);
-  doc?.addEventListener('dragleave', dragOff, true);
-  doc?.addEventListener('drop', docDrop, true);
+  const view = sheet.el.ownerDocument?.defaultView || (typeof window === 'undefined' ? null : window);
+  const winDrag = (event) => dragOn(event, false);
+  const winDrop = (event) => onDrop(event, false);
+  view?.addEventListener('dragover', winDrag, true);
+  view?.addEventListener('dragenter', winDrag, true);
+  view?.addEventListener('dragleave', dragOff, true);
+  view?.addEventListener('drop', winDrop, true);
   const stopDrag = () => {
     sheet.el.classList.remove('iw-drop-on');
-    doc?.removeEventListener('dragover', docDrag, true);
-    doc?.removeEventListener('dragenter', docDrag, true);
-    doc?.removeEventListener('dragleave', dragOff, true);
-    doc?.removeEventListener('drop', docDrop, true);
+    view?.removeEventListener('dragover', winDrag, true);
+    view?.removeEventListener('dragenter', winDrag, true);
+    view?.removeEventListener('dragleave', dragOff, true);
+    view?.removeEventListener('drop', winDrop, true);
   };
   if (ctx.signal && typeof ctx.signal.addEventListener === 'function') {
     ctx.signal.addEventListener('abort', stopDrag, { once: true });
