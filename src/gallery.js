@@ -111,10 +111,39 @@ export class Gallery {
     return this.#items.reduce((sum, item) => sum + intOf(item.bytes), 0);
   }
 
-  /** 现有文件夹及张数；根目录（未分类）的 name 是空串，排在最前。 */
+  /**
+   * 磁盘上真实存在的文件夹（含还空着的），最多两层。
+   *
+   * 只看目录项、不看文件，所以即使 `scan` 关着（不主动收图）也能把用户刚建的文件夹列出来；
+   * 名字同样走 `safeFolder`，不认的字符直接跳过。
+   */
+  diskFolders() {
+    const out = [];
+    if (!existsSync(this.dir)) return out;
+    const walkDir = (rel, level) => {
+      let entries = [];
+      try {
+        entries = readdirSync(rel ? join(this.dir, rel) : this.dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const name = safeFolder(rel ? `${rel}/${entry.name}` : entry.name);
+        if (!name) continue;
+        out.push(name);
+        if (level < 1) walkDir(name, level + 1);
+      }
+    };
+    walkDir('', 0);
+    return out;
+  }
+
+  /** 现有文件夹及张数（磁盘上还空着的也算，张数 0）；根目录（未分类）的 name 是空串，排在最前。 */
   folders() {
     this.#load();
     const map = new Map();
+    for (const name of this.diskFolders()) map.set(name, 0);
     for (const item of this.#items) {
       const key = item.folder || '';
       map.set(key, (map.get(key) ?? 0) + 1);

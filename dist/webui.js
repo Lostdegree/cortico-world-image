@@ -56,7 +56,7 @@ const ZH = {
   pageInfo: '第 {p} / {n} 页',
   folderAll: '全部',
   folderRoot: '根目录',
-  folderTip: '先点「浏览…」选图（连点几次可攒成多张），或把图片直接从资源管理器拖进下面的展示区（可多选）。添加时落到上面选中的文件夹；文件夹跟着磁盘目录走，在资源管理器里建子文件夹，这里就能筛。',
+  folderTip: '先点「浏览…」选图（连点几次可攒成多张），或把图片直接从资源管理器拖进下面的展示区（可多选）。添加时落到上面选中的文件夹；文件夹跟着磁盘目录走——在资源管理器里建好子文件夹后点「刷新」就能看到。',
   folderEmpty: '这个文件夹里还没有图。',
   refsTitle: '参考图',
   refsEn: 'References',
@@ -72,6 +72,8 @@ const ZH = {
   refsDoAdd: '添加',
   refsAdded: '已加入参考图库',
   refsDropBad: '没读到图片路径：请从资源管理器里拖图片文件，别拖文件夹或网页上的图。',
+  rescanDone: '已刷新：磁盘上的文件夹已同步',
+  rescanDoneScan: '已刷新：文件夹和磁盘上的新图都同步了',
   refsRename: '改名',
   refsRenameAsk: '给这张参考图起个名字',
   refsRenamed: '改名完成',
@@ -237,7 +239,7 @@ const EN = {
   pageInfo: 'Page {p} of {n}',
   folderAll: 'All',
   folderRoot: 'Root',
-  folderTip: 'Click "Browse…" to pick a picture (click it again to add more), or drag pictures from Explorer straight into the grid below (multi-select works). New pictures land in the selected folder; folders mirror the disk, so subfolders made in Explorer show up here as filters.',
+  folderTip: 'Click "Browse…" to pick a picture (click it again to add more), or drag pictures from Explorer straight into the grid below (multi-select works). New pictures land in the selected folder; folders mirror the disk — after making subfolders in Explorer, press "Refresh" to see them here.',
   folderEmpty: 'This folder has no pictures yet.',
   refsTitle: 'References',
   refsEn: 'References',
@@ -253,6 +255,8 @@ const EN = {
   refsDoAdd: 'Add',
   refsAdded: 'Added to the reference library',
   refsDropBad: 'No picture paths found: drag picture files from Explorer, not folders or web images.',
+  rescanDone: 'Refreshed: folders on disk are in sync',
+  rescanDoneScan: 'Refreshed: folders and new pictures on disk are in sync',
   refsRename: 'Rename',
   refsRenameAsk: 'Name this reference',
   refsRenamed: 'Renamed',
@@ -737,6 +741,14 @@ function paintFolderChips(ctx, box, tx, folders, allCount, current, pick) {
   }
 }
 
+/** 文件夹列表的签名：名字 + 张数，顺序跟 `folders()` 一致；轮询靠它发现"只多了个空文件夹"。 */
+function foldersKey(folders) {
+  return (Array.isArray(folders) ? folders : [])
+    .filter((f) => f && typeof f.name === 'string')
+    .map((f) => `${f.name}:${f.count ?? 0}`)
+    .join('|');
+}
+
 /** 从拖放事件里取磁盘绝对路径：Chromium 会给 file:// 的 uri-list 和纯文本两种。 */
 function dropPaths(event) {
   const data = event?.dataTransfer;
@@ -823,6 +835,8 @@ function galleryPanel(ctx) {
   const urls = makeUrlCache(ctx);
   let focusId = '';
   let lastCount = -1;
+  // 文件夹签名：只新建了空文件夹、张数没变时，轮询也要能发现（顺序固定，按名字拼）。
+  let lastFolders = '';
   let seq = 0;
 
   const pageCount = () => Math.max(1, Math.ceil(total / pageSize));
@@ -858,6 +872,7 @@ function galleryPanel(ctx) {
     total = typeof data?.count === 'number' ? data.count : items.length;
     totalAll = typeof data?.total === 'number' ? data.total : total;
     lastCount = totalAll;
+    lastFolders = foldersKey(data?.folders);
     if (typeof data?.offset === 'number' && pageSize > 0) page = Math.floor(data.offset / pageSize);
     paintPager();
     paintChips(data?.folders);
@@ -1021,8 +1036,22 @@ function galleryPanel(ctx) {
     }
   };
 
+  /** 刷新：先让世界重读一遍磁盘（新建文件夹、新落进来的图），再重取列表。 */
+  const refreshNow = async () => {
+    const release = ctx.ui.busy(tx.busier, tx.refresh);
+    try {
+      const res = await ctx.invoke('rescan');
+      ctx.ui.toast(res?.synced ? tx.rescanDoneScan : tx.rescanDone, 'ok');
+    } catch (err) {
+      ctx.ui.toast(message(err), 'bad');
+    } finally {
+      release.dispose();
+    }
+    await reload(false);
+  };
+
   actions.append(
-    ctx.ui.button(tx.refresh, { size: 'sm', onClick: () => { void reload(true); } }),
+    ctx.ui.button(tx.refresh, { size: 'sm', onClick: () => { void refreshNow(); } }),
     ctx.ui.button(tx.openFolder, { size: 'sm', onClick: () => { void openFolder(); } }),
     ctx.ui.button(tx.selfTest, { size: 'sm', onClick: () => { void selfTest(); } }),
     ctx.ui.button(tx.clearAll, { variant: 'danger', size: 'sm', onClick: () => { void clearAll(); } }),
@@ -1077,7 +1106,7 @@ function galleryPanel(ctx) {
   ctx.interval(() => {
     ctx.invoke('list', [1])
       .then((data) => {
-        if (typeof data?.count === 'number' && data.count !== lastCount) void reload(false);
+        if (typeof data?.count === 'number' && (data.count !== lastCount || foldersKey(data?.folders) !== lastFolders)) void reload(false);
       })
       .catch(() => { /* 面板自己会显示错误，这里别刷屏 */ });
   }, 30000);
@@ -1133,6 +1162,8 @@ function refsPanel(ctx) {
   const urls = makeUrlCache(ctx);
   let total = 0;
   let seq = 0;
+  let lastCount = -1;
+  let lastFolders = '';
 
   const paintChips = (folders) => paintFolderChips(ctx, chips, tx, folders, totalAll, () => folder, (next) => {
     folder = next;
@@ -1143,6 +1174,8 @@ function refsPanel(ctx) {
     const items = Array.isArray(data?.items) ? data.items : [];
     total = typeof data?.count === 'number' ? Math.max(data.count, items.length) : items.length;
     totalAll = typeof data?.total === 'number' ? Math.max(data.total, total) : total;
+    lastCount = totalAll;
+    lastFolders = foldersKey(data?.folders);
     paintChips(data?.folders);
     stats.replaceChildren(
       ctx.ui.stat({ k: tx.refsCount, v: String(total) }),
@@ -1344,10 +1377,33 @@ function refsPanel(ctx) {
     }
   };
 
+  /** 刷新：重读磁盘上的文件夹（新建的、空着的都算），再重取列表。 */
+  const refreshNow = async () => {
+    const release = ctx.ui.busy(tx.busier, tx.refresh);
+    try {
+      const res = await ctx.invoke('rescan');
+      ctx.ui.toast(res?.synced ? tx.rescanDoneScan : tx.rescanDone, 'ok');
+    } catch (err) {
+      ctx.ui.toast(message(err), 'bad');
+    } finally {
+      release.dispose();
+    }
+    await reload(false);
+  };
+
   actions.append(
-    ctx.ui.button(tx.refresh, { size: 'sm', onClick: () => { void reload(true); } }),
+    ctx.ui.button(tx.refresh, { size: 'sm', onClick: () => { void refreshNow(); } }),
     ctx.ui.button(tx.openFolder, { size: 'sm', onClick: () => { void openFolder(); } }),
   );
+
+  // 推送关掉时页面也能自己追上：张数或文件夹变了就重取（新建的空文件夹也算）。
+  ctx.interval(() => {
+    ctx.invoke('list', [1])
+      .then((data) => {
+        if (typeof data?.count === 'number' && (data.count !== lastCount || foldersKey(data?.folders) !== lastFolders)) void reload(false);
+      })
+      .catch(() => { /* 面板自己会显示错误，这里别刷屏 */ });
+  }, 30000);
 
   void reload(true);
 }

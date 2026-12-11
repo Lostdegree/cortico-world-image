@@ -944,6 +944,7 @@ export class ImageWorld {
       switch (method) {
         case 'list': return this.#galleryFor().summary(list[0], list[1], list[2]);
         case 'locate': return this.#galleryFor().indexOf(list[0]);
+        case 'rescan': return this.#rescanGallery();
         case 'blob': return this.#fileResult(list[0]);
         case 'remove': return this.#remove(list[0]);
         case 'clear': return this.#clearAll();
@@ -955,6 +956,7 @@ export class ImageWorld {
     if (panel === 'refs') {
       switch (method) {
         case 'list': return this.#refsFor().summary(list[0], 0, list[1]);
+        case 'rescan': return this.#rescanRefs();
         case 'blob': return this.#fileResult(list[0], this.#refsFor());
         case 'add': return this.#refAdd(list[0], list[1]);
         case 'rename': return this.#refRename(list[0], list[1]);
@@ -1145,6 +1147,24 @@ export class ImageWorld {
   #refCounts() {
     const refs = this.#refsFor();
     return { count: refs.count, totalBytes: refs.totalBytes };
+  }
+
+  /**
+   * 面板「刷新」：磁盘上新建的文件夹立刻出现在筛选条里。
+   *
+   * `folders()` 本来就会读一遍目录，所以空文件夹也能列出来；`galleryScan` 开着时再顺手
+   * `sync()` 把新落进磁盘的图片收进索引（关着就只同步文件夹，不主动收图）。
+   */
+  #rescanGallery() {
+    const gallery = this.#galleryFor();
+    const synced = gallery.sync();
+    return { ok: true, synced, ...this.#counts(), folders: gallery.folders() };
+  }
+
+  #rescanRefs() {
+    const refs = this.#refsFor();
+    const synced = refs.sync();
+    return { ok: true, synced, ...this.#refCounts(), folders: refs.folders() };
   }
 
   /**

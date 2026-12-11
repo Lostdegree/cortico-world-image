@@ -863,6 +863,15 @@ try {
   check(statgrid.children.length === 3, '读数格子有三个', String(statgrid?.children.length));
   check(!!gallery.streams.length, '订阅了推送通道');
 
+  // 作品页：磁盘上新建的空文件夹，点「刷新」后也要出现在筛选条里。
+  const galDir = (await world.invoke('gallery', 'list', [1])).dir;
+  mkdirSync(join(galDir, '相册新夹'), { recursive: true });
+  findByText(gallery.root, '刷新').click();
+  await tick(60);
+  const galChips = findAll(gallery.root, (el) => String(el.className).split(/\s+/).includes('iw-chip')).map((el) => el.textContent);
+  check(galChips.some((t) => t.includes('相册新夹')), '作品页点「刷新」后出现磁盘新建的文件夹', galChips.join(' | '));
+  rmSync(join(galDir, '相册新夹'), { recursive: true, force: true });
+
   const stream = gallery.streams[0];
   stream.handlers.open?.();
   stream.handlers.message('这不是 JSON');
@@ -1033,6 +1042,22 @@ try {
   check(refsEnv.state.toasts.some((t) => t.text.includes('没读到图片路径')), '拖了不带路径的东西会提示');
   const removedRef = await refTool.handler({ action: 'remove', ref: '第二张' });
   check(String(removedRef?.text).includes('移除'), 'remove 移得出参考图', String(removedRef?.text).slice(0, 80));
+
+  // 刷新：磁盘上新建的空文件夹，点「刷新」后要出现在筛选条里。
+  const refsInfo = await world.invoke('refs', 'list', [1]);
+  mkdirSync(join(refsInfo.dir, '新建分类'), { recursive: true });
+  const rescan = await world.invoke('refs', 'rescan', []);
+  check(rescan?.ok === true && rescan.folders.some((f) => f.name === '新建分类' && f.count === 0), 'rescan 列得出磁盘上新建的空文件夹', JSON.stringify(rescan?.folders));
+  findByText(refsEnv.root, '刷新').click();
+  await tick(60);
+  const chipTextsAfter = findAll(refsEnv.root, (el) => String(el.className).split(/\s+/).includes('iw-chip')).map((el) => el.textContent);
+  check(chipTextsAfter.some((t) => t.includes('新建分类')), '点「刷新」后筛选条里出现新文件夹', chipTextsAfter.join(' | '));
+  rmSync(join(refsInfo.dir, '新建分类'), { recursive: true, force: true });
+  const galInfo = await world.invoke('gallery', 'list', [1]);
+  mkdirSync(join(galInfo.dir, '磁盘分类'), { recursive: true });
+  const galRescan = await world.invoke('gallery', 'rescan', []);
+  check(galRescan?.ok === true && galRescan.folders.some((f) => f.name === '磁盘分类' && f.count === 0), '作品页 rescan 也列得出磁盘上新建的空文件夹', JSON.stringify(galRescan?.folders));
+  rmSync(join(galInfo.dir, '磁盘分类'), { recursive: true, force: true });
 
   section('状态页挂载');
   const status = makeEnv(world, 'status');
