@@ -35,9 +35,9 @@ const check = (cond, label, detail = '') => (cond ? pass(label) : fail(label, de
 
 const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** 假 DOM 没实现事件派发，直接调监听器就够了。 */
-const fire = (el, type) => {
-  for (const fn of el?.listeners?.get(type) ?? []) fn({ target: el, currentTarget: el });
+/** 假 DOM 没实现事件派发，直接调监听器就够了；给了 event 就原样传进去。 */
+const fire = (el, type, event) => {
+  for (const fn of el?.listeners?.get(type) ?? []) fn(event ?? { target: el, currentTarget: el });
 };
 
 // ---------------------------------------------------------------------------
@@ -986,7 +986,7 @@ try {
   check(!!chipsBox && chipsBox.children.length >= 2, '有文件夹筛选条', String(chipsBox?.children?.length));
   check(!!findByText(refsEnv.root, '＋ 添加参考图'), '有添加区');
   const refInputs = findInputs(refsEnv.root);
-  check(refInputs.length === 4, '添加区有四个输入框', String(refInputs.length));
+  check(refInputs.length === 2, '添加区有路径和名字两个输入框', String(refInputs.length));
   refInputs[0].value = 'ref-second.png';
   refInputs[1].value = '第二张';
   findByText(refsEnv.root, '添加').click();
@@ -995,6 +995,42 @@ try {
   check(refGrid.children.length === 2, '从面板添加成功', `${refGrid?.children?.length} | 库内 ${afterAdd?.count}/${afterAdd?.total} [${(afterAdd?.items || []).map((i) => `${i.name}@${i.folder}`).join(',')}] | ${refsEnv.state.toasts.map((t) => t.text).join(' / ')}`);
   check(afterAdd?.count === 2, '面板添加后库里有两张', String(afterAdd?.count));
   check(refsEnv.state.toasts.some((t) => t.text.includes('第二张')), '添加后给了提示');
+
+  // 0.13.0：chip 不再拆成「名字 + 野数字」，根目录 chip 的数量来自 folders 里 name==='' 那条。
+  const chipBtns = chipsBox.children.filter((el) => String(el.className).includes('iw-chip'));
+  const chipTexts = chipBtns.map((el) => el.textContent);
+  check(chipBtns.length === 3, '三个 chip：全部/根目录/角色', chipTexts.join(' | '));
+  check(chipBtns.every((el) => String(el.textContent).trim() !== ''), '没有空标签的 chip');
+  const rootChip = chipBtns[1];
+  check(rootChip.textContent === '根目录' && rootChip.children.some((n) => n.textContent === '1'), '根目录 chip 名字和数量在同一颗里', `${rootChip.textContent} | ${rootChip.children.map((n) => n.textContent)}`);
+  check(String(chipBtns[0].textContent) === '全部' && chipBtns[0].children.some((n) => n.textContent === '2'), '全部 chip 带总数', `${chipBtns[0].textContent} | ${chipBtns[0].children.map((n) => n.textContent)}`);
+
+  // 0.13.0：拖放添加（多张），落到当前选中的文件夹。
+  writeFileSync(join(botDir, 'ref-drop-a.png'), tinyPng);
+  writeFileSync(join(botDir, 'ref-drop-b.png'), tinyPng);
+  const uri = (p) => `file:///${String(p).replace(/\\/g, '/')}`;
+  const dropData = (paths) => ({
+    preventDefault() {},
+    dataTransfer: {
+      dropEffect: 'copy',
+      getData: (kind) => (kind === 'text/uri-list' ? paths.map(uri).join('\r\n') : ''),
+    },
+  });
+  fire(refGrid, 'drop', dropData([join(botDir, 'ref-drop-a.png'), join(botDir, 'ref-drop-b.png')]));
+  await tick(60);
+  const afterDrop = await world.invoke('refs', 'list', [120, null]);
+  check(afterDrop?.count === 4, '一次拖两张都进库了', String(afterDrop?.count));
+  check((afterDrop?.items || []).some((i) => i.file === 'ref-drop-a.png'), '拖进来的记在库里');
+  fire(chipBtns[2], 'click');
+  await tick(30);
+  writeFileSync(join(botDir, 'ref-drop-c.png'), tinyPng);
+  fire(refGrid, 'drop', dropData([join(botDir, 'ref-drop-c.png')]));
+  await tick(60);
+  const inFolder = await world.invoke('refs', 'list', [120, '角色']);
+  check(inFolder?.count === 2 && inFolder.items.some((i) => i.file === 'ref-drop-c.png'), '选中文件夹后拖进来的落到该文件夹', `${inFolder?.count}/${(inFolder?.items || []).map((i) => i.file)}`);
+  fire(refGrid, 'drop', dropData([]));
+  await tick(20);
+  check(refsEnv.state.toasts.some((t) => t.text.includes('没读到图片路径')), '拖了不带路径的东西会提示');
   const removedRef = await refTool.handler({ action: 'remove', ref: '第二张' });
   check(String(removedRef?.text).includes('移除'), 'remove 移得出参考图', String(removedRef?.text).slice(0, 80));
 

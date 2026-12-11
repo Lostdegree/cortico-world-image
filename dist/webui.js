@@ -36,11 +36,13 @@ const STYLE = `
 .iw-chainadvgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; align-items: end; }
 .iw-chainadvgrid .iw-chainadvwide { grid-column: 1 / -1; }
 .iw-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
-.iw-chip { border: 1px solid rgba(128,128,128,.4); background: transparent; color: inherit; border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer; }
+.iw-chip { border: 1px solid rgba(128,128,128,.4); background: transparent; color: inherit; border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer; white-space: nowrap; }
 .iw-chip.on { border-color: #4aa8ff; background: rgba(74,168,255,.16); }
 .iw-chip .n { opacity: .6; margin-left: 4px; }
+.iw-drop { border: 1px dashed transparent; border-radius: 8px; min-height: 80px; transition: border-color .15s ease, background-color .15s ease; }
+.iw-drop-on { border-color: #4aa8ff; background: rgba(74,168,255,.06); }
 .iw-folder { display: inline-block; border: 1px solid rgba(128,128,128,.4); border-radius: 4px; padding: 0 4px; font-size: 10px; opacity: .8; margin-left: 4px; }
-.iw-addr { display: grid; grid-template-columns: 1fr 1fr 120px 120px auto auto; gap: 6px; align-items: center; }
+.iw-addr { display: grid; grid-template-columns: minmax(220px, 2fr) minmax(150px, 1fr) auto auto; gap: 6px; align-items: center; }
 .iw-addr input { min-width: 0; width: 100%; box-sizing: border-box; }
 `;
 
@@ -54,21 +56,22 @@ const ZH = {
   pageInfo: '第 {p} / {n} 页',
   folderAll: '全部',
   folderRoot: '根目录',
-  folderTip: '文件夹跟着磁盘目录走：在资源管理器里建子文件夹，这里就能筛。',
+  folderTip: '先点「浏览…」选图（连点几次可攒成多张），或把图片直接从资源管理器拖进下面的展示区（可多选）。添加时落到上面选中的文件夹；文件夹跟着磁盘目录走，在资源管理器里建子文件夹，这里就能筛。',
   folderEmpty: '这个文件夹里还没有图。',
   refsTitle: '参考图',
   refsEn: 'References',
-  refsDesc: '改图用的参考图。放进来就能按名字给桌宠用（image_edit 的 image 填名字）；也可以在磁盘上直接建子文件夹分类。',
-  refsEmpty: '参考图库还是空的。点「添加参考图」把本地图片拷进来。',
+  refsDesc: '改图用的参考图。放进来就能按名字给桌宠用（image_edit 的 image 填名字）；也可以在磁盘上直接建子文件夹分类。拖图进来会落到当前选中的文件夹。',
+  refsEmpty: '参考图库还是空的。点「添加参考图」把本地图片拷进来，或者直接把图片拖进来。',
   refsAdd: '＋ 添加参考图',
   refsPick: '浏览…',
   refsPickBad: '这个控制台没有打开文件选择器的能力，手动粘贴路径也行。',
-  refsPathPh: '本地图片路径，如 D:\\pics\\xx.png',
+  refsPathPh: '本地图片路径，如 D:\\pics\\xx.png（多张用分号隔开）',
   refsNamePh: '名字（留空就用文件名）',
   refsFolderPh: '文件夹（可留空）',
   refsSourcePh: '来源（可留空，如 用户上传）',
   refsDoAdd: '添加',
   refsAdded: '已加入参考图库',
+  refsDropBad: '没读到图片路径：请从资源管理器里拖图片文件，别拖文件夹或网页上的图。',
   refsRename: '改名',
   refsRenameAsk: '给这张参考图起个名字',
   refsRenamed: '改名完成',
@@ -234,21 +237,22 @@ const EN = {
   pageInfo: 'Page {p} of {n}',
   folderAll: 'All',
   folderRoot: 'Root',
-  folderTip: 'Folders mirror the disk: make subfolders in Explorer and they show up here as filters.',
+  folderTip: 'Click "Browse…" to pick a picture (click it again to add more), or drag pictures from Explorer straight into the grid below (multi-select works). New pictures land in the selected folder; folders mirror the disk, so subfolders made in Explorer show up here as filters.',
   folderEmpty: 'This folder has no pictures yet.',
   refsTitle: 'References',
   refsEn: 'References',
-  refsDesc: 'Reference pictures for image_edit: drop one in and hand its name to the pet (image_edit image field), or organise them in subfolders on disk.',
-  refsEmpty: 'The reference library is empty. Use "Add reference" to copy a local picture in.',
+  refsDesc: 'Reference pictures for image_edit: hand a name to the pet (image_edit image field), or organise them in subfolders on disk. Dropped pictures land in the selected folder.',
+  refsEmpty: 'The reference library is empty. Use "Add reference" to copy a local picture in, or just drag pictures here.',
   refsAdd: '+ Add reference',
   refsPick: 'Browse…',
   refsPickBad: 'This console cannot open a file picker; paste the path instead.',
-  refsPathPh: 'Local picture path, e.g. D:\\pics\\xx.png',
+  refsPathPh: 'Local picture path, e.g. D:\\pics\\xx.png (separate several with ;)',
   refsNamePh: 'Name (blank = file name)',
   refsFolderPh: 'Folder (optional)',
   refsSourcePh: 'Source (optional, e.g. user upload)',
   refsDoAdd: 'Add',
   refsAdded: 'Added to the reference library',
+  refsDropBad: 'No picture paths found: drag picture files from Explorer, not folders or web images.',
   refsRename: 'Rename',
   refsRenameAsk: 'Name this reference',
   refsRenamed: 'Renamed',
@@ -702,6 +706,59 @@ function makeUrlCache(ctx) {
   return { forId, forget, forgetAll };
 }
 
+/**
+ * 文件夹筛选条（作品页和参考图库共用）。
+ *
+ * 只认 getFolders() 里 `name !== ''` 的条目作为子文件夹 chip；根目录 chip 的数量取自
+ * 那条 `name === ''` 的记录，不再硬编码 0，也不会再冒出一个空标签的野 chip。
+ * `current()` 返回当前值（undefined=全部，''=根目录），`pick` 负责改值并重取。
+ */
+function paintFolderChips(ctx, box, tx, folders, allCount, current, pick) {
+  box.replaceChildren();
+  const list = Array.isArray(folders) ? folders.filter((f) => f && typeof f.name === 'string') : [];
+  const root = list.find((f) => f.name === '');
+  const rows = [
+    { value: undefined, label: tx.folderAll, count: allCount },
+    { value: '', label: tx.folderRoot, count: root ? root.count : 0 },
+    ...list.filter((f) => f.name !== '').map((f) => ({ value: f.name, label: f.name, count: f.count })),
+  ];
+  for (const f of rows) {
+    const btn = ctx.ui.h('button', `iw-chip${current() === f.value ? ' on' : ''}`);
+    btn.type = 'button';
+    btn.dataset.chip = f.value === undefined ? 'all' : f.value;
+    btn.title = f.label;
+    btn.textContent = f.label;
+    if (f.count) btn.appendChild(ctx.ui.h('span', 'n', String(f.count)));
+    btn.addEventListener('click', () => {
+      if (current() === f.value) return;
+      pick(f.value);
+    });
+    box.appendChild(btn);
+  }
+}
+
+/** 从拖放事件里取磁盘绝对路径：Chromium 会给 file:// 的 uri-list 和纯文本两种。 */
+function dropPaths(event) {
+  const data = event?.dataTransfer;
+  if (!data) return [];
+  const raw = [data.getData('text/uri-list'), data.getData('text/plain')].filter(Boolean).join('\n');
+  const out = [];
+  for (const line of String(raw).split(/\r?\n/)) {
+    const text = line.trim();
+    if (!text || text.startsWith('#')) continue;
+    if (!/^file:\/\//i.test(text)) continue;
+    let p = '';
+    try {
+      p = decodeURIComponent(new URL(text).pathname);
+    } catch {
+      continue;
+    }
+    p = p.replace(/^\/([a-zA-Z]:)/, '$1');
+    if (p) out.push(p);
+  }
+  return [...new Set(out)];
+}
+
 // ---------------------------------------------------------------------------
 // 作品页
 // ---------------------------------------------------------------------------
@@ -751,30 +808,14 @@ function galleryPanel(ctx) {
 
   // 文件夹筛选：磁盘上的子文件夹会原样出现在这里（和参考图库同一套规则）。
   let folder;
+  let totalAll = 0;
   const chips = ctx.ui.h('div', 'iw-chips');
   body.appendChild(chips);
-  const paintChips = (folders) => {
-    chips.replaceChildren();
-    const list = [
-      { value: undefined, label: tx.folderAll, count: totalAll },
-      { value: '', label: tx.folderRoot, count: 0 },
-      ...(Array.isArray(folders) ? folders.map((f) => ({ value: f.name, label: f.name, count: f.count })) : []),
-    ];
-    for (const f of list) {
-      const btn = ctx.ui.h('button', `iw-chip${folder === f.value ? ' on' : ''}`);
-      btn.type = 'button';
-      btn.textContent = f.label;
-      if (f.count && f.value !== undefined) btn.appendChild(ctx.ui.h('span', 'n', String(f.count)));
-      btn.addEventListener('click', () => {
-        if (folder === f.value) return;
-        folder = f.value;
-        page = 0;
-        void reload(false);
-      });
-      chips.appendChild(btn);
-    }
-  };
-  let totalAll = 0;
+  const paintChips = (folders) => paintFolderChips(ctx, chips, tx, folders, totalAll, () => folder, (next) => {
+    folder = next;
+    page = 0;
+    void reload(false);
+  });
 
   const grid = ctx.ui.h('div', 'iw-grid');
   body.appendChild(grid);
@@ -1069,54 +1110,39 @@ function refsPanel(ctx) {
     note.textContent = line || '';
   };
 
-  // 添加区：路径（可浏览）+ 名字 + 文件夹 + 来源。
+  // 添加区：路径（可浏览、可多张）+ 名字（留空就用文件名/交给桌宠）。
+  // 落进哪个文件夹由下面选中的 chip 决定，所以这里不再单放一个文件夹输入框。
   const addBox = ctx.ui.h('div', 'iw-addr');
   const pathInput = ctx.ui.input({ placeholder: tx.refsPathPh });
   const nameInput = ctx.ui.input({ placeholder: tx.refsNamePh });
-  const folderInput = ctx.ui.input({ placeholder: tx.refsFolderPh });
-  const sourceInput = ctx.ui.input({ placeholder: tx.refsSourcePh });
   const pickBtn = ctx.ui.button(tx.refsPick, { size: 'sm', onClick: () => { void pickFile(); } });
   const addBtn = ctx.ui.button(tx.refsDoAdd, { variant: 'primary', size: 'sm', onClick: () => { void add(); } });
-  addBox.append(pathInput, nameInput, folderInput, sourceInput, pickBtn, addBtn);
+  addBox.append(pathInput, nameInput, pickBtn, addBtn);
   const addSection = ctx.ui.section(tx.refsAdd, tx.folderTip);
   addSection.appendChild(addBox);
   body.appendChild(addSection);
 
   let folder;
+  let totalAll = 0;
   const chips = ctx.ui.h('div', 'iw-chips');
   body.appendChild(chips);
 
-  const grid = ctx.ui.h('div', 'iw-grid');
+  const grid = ctx.ui.h('div', 'iw-grid iw-drop');
   body.appendChild(grid);
 
   const urls = makeUrlCache(ctx);
   let total = 0;
   let seq = 0;
 
-  const paintChips = (folders) => {
-    chips.replaceChildren();
-    const list = [
-      { value: undefined, label: tx.folderAll, count: total },
-      { value: '', label: tx.folderRoot, count: 0 },
-      ...(Array.isArray(folders) ? folders.map((f) => ({ value: f.name, label: f.name, count: f.count })) : []),
-    ];
-    for (const f of list) {
-      const btn = ctx.ui.h('button', `iw-chip${folder === f.value ? ' on' : ''}`);
-      btn.type = 'button';
-      btn.textContent = f.label;
-      if (f.count && f.value !== undefined) btn.appendChild(ctx.ui.h('span', 'n', String(f.count)));
-      btn.addEventListener('click', () => {
-        if (folder === f.value) return;
-        folder = f.value;
-        void reload(false);
-      });
-      chips.appendChild(btn);
-    }
-  };
+  const paintChips = (folders) => paintFolderChips(ctx, chips, tx, folders, totalAll, () => folder, (next) => {
+    folder = next;
+    void reload(false);
+  });
 
   const render = (data) => {
     const items = Array.isArray(data?.items) ? data.items : [];
     total = typeof data?.count === 'number' ? Math.max(data.count, items.length) : items.length;
+    totalAll = typeof data?.total === 'number' ? Math.max(data.total, total) : total;
     paintChips(data?.folders);
     stats.replaceChildren(
       ctx.ui.stat({ k: tx.refsCount, v: String(total) }),
@@ -1188,26 +1214,55 @@ function refsPanel(ctx) {
     box.append(ctx.ui.h('div', 'iw-sub', item.file), input, bar);
   };
 
+  /** 一张张往库里塞（面板「添加」和拖放共用）：新图落到当前选中的文件夹里。 */
+  const addPaths = async (paths) => {
+    const list = paths.map((p) => String(p ?? '').trim()).filter(Boolean);
+    if (!list.length) {
+      ctx.ui.toast(tx.refsNeedPath, 'bad');
+      return 0;
+    }
+    const target = folder === undefined ? '' : folder;
+    let added = 0;
+    let named = false;
+    let lastName = '';
+    for (const p of list) {
+      try {
+        const res = await ctx.invoke('add', [p, {
+          name: list.length === 1 ? nameInput.value.trim() : '',
+          folder: target,
+          source: '',
+        }]);
+        if (res?.ok !== false) added += 1;
+        if (res?.renamed) named = true;
+        lastName = res?.item?.name || String(p).split(/[\\/]/).pop() || '';
+      } catch (err) {
+        ctx.ui.toast(`${p}：${message(err)}`, 'bad');
+      }
+    }
+    if (added) {
+      const one = list.length === 1 ? lastName : '';
+      ctx.ui.toast(one ? `${tx.refsAdded}：${one}` : `${tx.refsAdded} ${added} 张${target ? ` · ${target}` : ''}`, 'ok');
+      if (named) ctx.ui.toast(tx.refsPet, 'ok');
+      await reload(false);
+    }
+    return added;
+  };
+
   const add = async () => {
-    const path = pathInput.value.trim();
-    if (!path) {
+    const raw = pathInput.value.trim();
+    if (!raw) {
       ctx.ui.toast(tx.refsNeedPath, 'bad');
       return;
     }
+    // 一行一个，或分号隔开，一次可以贴/添好几张。
+    const paths = raw.split(/[\r\n;；]+/).map((s) => s.trim()).filter(Boolean);
     const release = ctx.ui.busy(tx.busier, tx.refsDoAdd);
     try {
-      const res = await ctx.invoke('add', [path, {
-        name: nameInput.value.trim(),
-        folder: folderInput.value.trim(),
-        source: sourceInput.value.trim(),
-      }]);
-      pathInput.value = '';
-      nameInput.value = '';
-      ctx.ui.toast(`${tx.refsAdded}: ${res?.item?.name || path}`, 'ok');
-      if (res?.renamed) ctx.ui.toast(tx.refsPet, 'ok');
-      await reload(false);
-    } catch (err) {
-      ctx.ui.toast(message(err), 'bad');
+      const n = await addPaths(paths);
+      if (n) {
+        pathInput.value = '';
+        nameInput.value = '';
+      }
     } finally {
       release.dispose();
     }
@@ -1219,16 +1274,37 @@ function refsPanel(ctx) {
       return;
     }
     try {
+      // 宿主的选择器一次只回一张；连点几次就攒成多张（用分号隔开），再一起「添加」。
       const picked = await ctx.pickPath({ kind: 'file', title: tx.refsAdd });
       const p = typeof picked === 'string' ? picked : (picked?.path || picked?.file || '');
-      if (p) {
-        pathInput.value = p;
-        if (!nameInput.value) nameInput.value = String(p).split(/[\\/]/).pop() || '';
-      }
+      if (!p) return;
+      const cur = pathInput.value.trim();
+      pathInput.value = cur ? `${cur}; ${p}` : p;
+      if (!nameInput.value) nameInput.value = String(p).split(/[\\/]/).pop() || '';
     } catch (err) {
       ctx.ui.toast(message(err), 'bad');
     }
   };
+
+  // 拖放：把资源管理器里的图片直接拖进展示区（可多选），落到当前 chip 的文件夹里。
+  const dragOn = (event) => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    grid.classList.add('iw-drop-on');
+  };
+  grid.addEventListener('dragover', dragOn);
+  grid.addEventListener('dragenter', dragOn);
+  grid.addEventListener('dragleave', () => grid.classList.remove('iw-drop-on'));
+  grid.addEventListener('drop', (event) => {
+    event.preventDefault();
+    grid.classList.remove('iw-drop-on');
+    const paths = dropPaths(event);
+    if (!paths.length) {
+      ctx.ui.toast(tx.refsDropBad, 'bad');
+      return;
+    }
+    void addPaths(paths);
+  });
 
   const drop = async (item) => {
     const ok = await ctx.ui.confirm({ title: tx.refsRemoveAsk, body: `${tx.refsRemoveBody}\n${item.file}`, danger: true });
