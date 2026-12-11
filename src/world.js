@@ -1118,6 +1118,27 @@ export class ImageWorld {
   }
 
   #refAdd(path, meta = {}) {
+    // 拖放上传：Electron 44 的渲染进程给不了文件的绝对路径，面板只能把字节
+    // （base64 放在 data 字段）发过来，这里直接写进参考图库。
+    if (path && typeof path === 'object' && !Buffer.isBuffer(path)) {
+      const data = asText(path.data);
+      if (!data) throw new Error('没收到图片数据');
+      const buf = Buffer.from(data, 'base64');
+      if (!buf.length) throw new Error('图片数据是空的');
+      if (buf.length > 40 * 1024 * 1024) throw new Error('图片太大（超过 40 MB）');
+      const refs = this.#refsFor();
+      let item = refs.importBytes(buf, {
+        name: asText(path.name) || 'drag.png',
+        folder: asText(meta?.folder) || asText(path.folder),
+        origin: 'api',
+        addedBy: 'user',
+        source: asText(meta?.source) || '用户拖放',
+      });
+      const wanted = asText(meta?.name);
+      if (wanted) item = refs.update(item.id, { name: wanted }) || item;
+      const renamed = this.#pushRefAdded(item);
+      return { ok: true, item, renamed, ...this.#refCounts() };
+    }
     const raw = asText(path);
     if (!raw) throw new Error('要给一张图的路径');
     const hit = this.#localOf(raw);

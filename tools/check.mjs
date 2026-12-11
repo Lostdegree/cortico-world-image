@@ -1039,7 +1039,26 @@ try {
   check(inFolder?.count === 2 && inFolder.items.some((i) => i.file === 'ref-drop-c.png'), '选中文件夹后拖进来的落到该文件夹', `${inFolder?.count}/${(inFolder?.items || []).map((i) => i.file)}`);
   fire(refGrid, 'drop', dropData([]));
   await tick(20);
-  check(refsEnv.state.toasts.some((t) => t.text.includes('没读到图片路径')), '拖了不带路径的东西会提示');
+  check(refsEnv.state.toasts.some((t) => t.text.includes('没收到图片')), '拖了不带路径的东西会提示');
+
+  // 0.13.2：Electron 32+ 的渲染进程拿不到 File.path，拖放改成把字节发过来。
+  globalThis.FileReader = class {
+    readAsDataURL(file) {
+      void file.arrayBuffer().then((buf) => {
+        this.result = `data:${file.type};base64,${Buffer.from(buf).toString('base64')}`;
+        this.onload();
+      });
+    }
+  };
+  const droppedFile = (name) => ({ name, type: 'image/png', arrayBuffer: async () => tinyPng });
+  fire(refGrid, 'drop', {
+    preventDefault() {},
+    dataTransfer: { dropEffect: 'copy', getData: () => '', files: [droppedFile('拖字节甲.png'), droppedFile('拖字节乙.png')] },
+  });
+  await tick(120);
+  const afterBytes = await world.invoke('refs', 'list', [200, null]);
+  check((afterBytes?.items || []).some((i) => i.file === '拖字节甲.png' && i.folder === '角色'), '拖进来的字节落到当前文件夹', `${afterBytes?.count}/${(afterBytes?.items || []).map((i) => `${i.file}@${i.folder}`).join(',')}`);
+  check((afterBytes?.items || []).some((i) => i.file === '拖字节乙.png'), '一次拖两张字节图都在库里');
   const removedRef = await refTool.handler({ action: 'remove', ref: '第二张' });
   check(String(removedRef?.text).includes('移除'), 'remove 移得出参考图', String(removedRef?.text).slice(0, 80));
 

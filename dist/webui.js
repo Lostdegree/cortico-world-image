@@ -71,7 +71,7 @@ const ZH = {
   refsSourcePh: '来源（可留空，如 用户上传）',
   refsDoAdd: '添加',
   refsAdded: '已加入参考图库',
-  refsDropBad: '没读到图片路径：请从资源管理器里拖图片文件，别拖文件夹或网页上的图。',
+  refsDropBad: '没收到图片：请从资源管理器把图片文件拖进来（一次可以拖多张），别拖文件夹或网页上的图。',
   rescanDone: '已刷新：磁盘上的文件夹已同步',
   rescanDoneScan: '已刷新：文件夹和磁盘上的新图都同步了',
   refsRename: '改名',
@@ -254,7 +254,7 @@ const EN = {
   refsSourcePh: 'Source (optional, e.g. user upload)',
   refsDoAdd: 'Add',
   refsAdded: 'Added to the reference library',
-  refsDropBad: 'No picture paths found: drag picture files from Explorer, not folders or web images.',
+  refsDropBad: 'No picture received: drag picture files from Explorer (several at once is fine), not folders or web images.',
   rescanDone: 'Refreshed: folders on disk are in sync',
   rescanDoneScan: 'Refreshed: folders and new pictures on disk are in sync',
   refsRename: 'Rename',
@@ -771,6 +771,16 @@ function dropPaths(event) {
   return [...new Set(out)];
 }
 
+/** 把拖进来的文件读成 base64：Electron 32+ 的渲染进程拿不到 File.path，只能发字节。 */
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || '').replace(/^data:[^,]*,/, ''));
+    reader.onerror = () => reject(reader.error || new Error('读取失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // 作品页
 // ---------------------------------------------------------------------------
@@ -1247,33 +1257,39 @@ function refsPanel(ctx) {
     box.append(ctx.ui.h('div', 'iw-sub', item.file), input, bar);
   };
 
-  /** 一张张往库里塞（面板「添加」和拖放共用）：新图落到当前选中的文件夹里。 */
-  const addPaths = async (paths) => {
+  /** 一张张往库里塞（面板「添加」和拖放共用）：新图落到当前选中的文件夹里。
+   *  `uploads` 是 `{ name, data(base64) }`：拖放来的图没有绝对路径，走字节上传。 */
+  const addPaths = async (paths, uploads = []) => {
     const list = paths.map((p) => String(p ?? '').trim()).filter(Boolean);
-    if (!list.length) {
+    const blobs = uploads.filter((b) => b && b.data);
+    if (!list.length && !blobs.length) {
       ctx.ui.toast(tx.refsNeedPath, 'bad');
       return 0;
     }
     const target = folder === undefined ? '' : folder;
+    const total = list.length + blobs.length;
     let added = 0;
     let named = false;
     let lastName = '';
-    for (const p of list) {
+    for (const payload of [...list, ...blobs]) {
       try {
-        const res = await ctx.invoke('add', [p, {
-          name: list.length === 1 ? nameInput.value.trim() : '',
+        const res = await ctx.invoke('add', [payload, {
+          name: total === 1 ? nameInput.value.trim() : '',
           folder: target,
           source: '',
         }]);
         if (res?.ok !== false) added += 1;
         if (res?.renamed) named = true;
-        lastName = res?.item?.name || String(p).split(/[\\/]/).pop() || '';
+        lastName = res?.item?.name || (typeof payload === 'string'
+          ? String(payload).split(/[\\/]/).pop()
+          : String(payload?.name || '').replace(/\.[^.]+$/, '')) || '';
       } catch (err) {
-        ctx.ui.toast(`${p}：${message(err)}`, 'bad');
+        const label = typeof payload === 'string' ? payload : String(payload?.name || '图片');
+        ctx.ui.toast(`${label}：${message(err)}`, 'bad');
       }
     }
     if (added) {
-      const one = list.length === 1 ? lastName : '';
+      const one = total === 1 ? lastName : '';
       ctx.ui.toast(one ? `${tx.refsAdded}：${one}` : `${tx.refsAdded} ${added} 张${target ? ` · ${target}` : ''}`, 'ok');
       if (named) ctx.ui.toast(tx.refsPet, 'ok');
       await reload(false);
@@ -1332,11 +1348,23 @@ function refsPanel(ctx) {
     event.preventDefault();
     grid.classList.remove('iw-drop-on');
     const paths = dropPaths(event);
-    if (!paths.length) {
+    const files = [...(event?.dataTransfer?.files || [])]
+      .filter((f) => /^image\//i.test(f?.type || '') || /\.(png|jpe?g|webp)$/i.test(String(f?.name || '')));
+    if (!paths.length && !files.length) {
       ctx.ui.toast(tx.refsDropBad, 'bad');
       return;
     }
-    void addPaths(paths);
+    void (async () => {
+      const uploads = [];
+      for (const file of files) {
+        try {
+          uploads.push({ name: file.name, data: await fileToBase64(file) });
+        } catch (err) {
+          ctx.ui.toast(`${file.name}：${message(err)}`, 'bad');
+        }
+      }
+      await addPaths(paths, uploads);
+    })();
   });
 
   const drop = async (item) => {

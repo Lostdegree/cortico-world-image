@@ -271,6 +271,51 @@ export class Gallery {
     return this.#hydrate(item);
   }
 
+  /**
+   * 把一段图片字节写进仓库（Electron 44 的渲染进程拿不到拖入文件的绝对路径，
+   * 面板只能把字节发过来，这里接住）。`name` 是带扩展名的文件名。
+   */
+  importBytes(buffer, { name = '', folder = '', origin = 'ref', addedBy = 'user', source = 'drag' } = {}) {
+    this.#load();
+    this.ensure();
+    const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer ?? []);
+    if (!buf.length) throw new Error('收到的是空文件');
+    const safe = safeFolder(folder);
+    const target = safe ? join(this.dir, safe) : this.dir;
+    mkdirSync(target, { recursive: true });
+    const asked = String(name ?? '');
+    const ext = extname(asked).slice(1).toLowerCase();
+    const mime = MIME_BY_EXT[ext];
+    if (!mime) throw new Error(`不支持的图片格式：${ext || '无扩展名'}`);
+    const stem = safeName(asked.replace(/\.[^.]+$/, ''), '参考图');
+    const file = this.#uniqueFile(target, `${stem}.${ext}`);
+    const path = join(target, file);
+    writeFileSync(path, buf);
+    const item = {
+      id: newId(),
+      file,
+      rel: safe ? `${safe}/${file}` : file,
+      path,
+      folder: safe,
+      mime,
+      ext,
+      bytes: buf.length,
+      prompt: '',
+      note: '',
+      model: '',
+      size: '',
+      source,
+      origin,
+      name: stem,
+      addedBy,
+      createdAt: new Date().toISOString(),
+      sha256: createHash('sha256').update(buf).digest('hex'),
+    };
+    this.#items.unshift(item);
+    this.#save();
+    return this.#hydrate(item);
+  }
+
   /** 改名（只改索引里的显示名，不动文件）。 */
   update(ref, patch = {}) {
     this.#load();
